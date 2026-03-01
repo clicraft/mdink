@@ -9,8 +9,11 @@ use std::fs::File;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 
-use printpdf::{BuiltinFont, IndirectFontRef, Mm, PdfDocument, PdfDocumentReference};
-use ratatui::style::Modifier;
+use printpdf::{
+    BuiltinFont, Color as PdfColor, IndirectFontRef, Mm, PdfDocument, PdfDocumentReference,
+    Rgb as PdfRgb,
+};
+use ratatui::style::{Color as RatatuiColor, Modifier};
 
 use crate::font_detect::{self, ResolvedFonts};
 use crate::layout::DocumentLine;
@@ -266,6 +269,94 @@ fn find_bytes(haystack: &[u8], needle: &[u8], offset: usize) -> Option<usize> {
         .map(|p| p + offset)
 }
 
+/// Converts an ANSI 256-color index to (R, G, B).
+///
+/// - 0–15: standard ANSI colors (hardcoded to match xterm defaults)
+/// - 16–231: 6×6×6 color cube
+/// - 232–255: grayscale ramp
+fn ansi256_to_rgb(idx: u8) -> (u8, u8, u8) {
+    // Standard 16 ANSI colors (xterm defaults).
+    #[rustfmt::skip]
+    const ANSI16: [(u8, u8, u8); 16] = [
+        (  0,   0,   0), // 0  black
+        (205,   0,   0), // 1  red
+        (  0, 205,   0), // 2  green
+        (205, 205,   0), // 3  yellow
+        (  0,   0, 238), // 4  blue
+        (205,   0, 205), // 5  magenta
+        (  0, 205, 205), // 6  cyan
+        (229, 229, 229), // 7  white
+        (127, 127, 127), // 8  bright black (gray)
+        (255,   0,   0), // 9  bright red
+        (  0, 255,   0), // 10 bright green
+        (255, 255,   0), // 11 bright yellow
+        ( 92,  92, 255), // 12 bright blue
+        (255,   0, 255), // 13 bright magenta
+        (  0, 255, 255), // 14 bright cyan
+        (255, 255, 255), // 15 bright white
+    ];
+
+    match idx {
+        0..=15 => ANSI16[idx as usize],
+        16..=231 => {
+            // 6×6×6 color cube: index = 16 + 36*r + 6*g + b, each 0–5.
+            let i = idx - 16;
+            let ri = i / 36;
+            let gi = (i % 36) / 6;
+            let bi = i % 6;
+            let to_val = |c: u8| if c == 0 { 0 } else { 55 + 40 * c };
+            (to_val(ri), to_val(gi), to_val(bi))
+        }
+        232..=255 => {
+            // Grayscale ramp: 24 shades from dark (8) to light (238).
+            let v = 8 + 10 * (idx - 232);
+            (v, v, v)
+        }
+    }
+}
+
+/// Converts a ratatui foreground color to a printpdf fill color.
+///
+/// Returns black for `Reset`, `None`-equivalent, or unknown color variants.
+/// This function handles all ratatui `Color` variants: RGB, indexed (256-color),
+/// and the 16 named ANSI colors.
+fn ratatui_fg_to_pdf(color: RatatuiColor) -> PdfColor {
+    match color {
+        RatatuiColor::Rgb(r, g, b) => pdf_rgb(r, g, b),
+        RatatuiColor::Indexed(idx) => {
+            let (r, g, b) = ansi256_to_rgb(idx);
+            pdf_rgb(r, g, b)
+        }
+        RatatuiColor::Black => pdf_rgb(0, 0, 0),
+        RatatuiColor::Red => pdf_rgb(205, 0, 0),
+        RatatuiColor::Green => pdf_rgb(0, 205, 0),
+        RatatuiColor::Yellow => pdf_rgb(205, 205, 0),
+        RatatuiColor::Blue => pdf_rgb(0, 0, 238),
+        RatatuiColor::Magenta => pdf_rgb(205, 0, 205),
+        RatatuiColor::Cyan => pdf_rgb(0, 205, 205),
+        RatatuiColor::White => pdf_rgb(255, 255, 255),
+        RatatuiColor::DarkGray => pdf_rgb(127, 127, 127),
+        RatatuiColor::LightRed => pdf_rgb(255, 0, 0),
+        RatatuiColor::LightGreen => pdf_rgb(0, 255, 0),
+        RatatuiColor::LightYellow => pdf_rgb(255, 255, 0),
+        RatatuiColor::LightBlue => pdf_rgb(92, 92, 255),
+        RatatuiColor::LightMagenta => pdf_rgb(255, 0, 255),
+        RatatuiColor::LightCyan => pdf_rgb(0, 255, 255),
+        RatatuiColor::Gray => pdf_rgb(229, 229, 229),
+        _ => pdf_rgb(0, 0, 0), // Reset, default → black
+    }
+}
+
+/// Shorthand: build a `PdfColor::Rgb` from 0–255 byte values.
+fn pdf_rgb(r: u8, g: u8, b: u8) -> PdfColor {
+    PdfColor::Rgb(PdfRgb::new(
+        r as f32 / 255.0,
+        g as f32 / 255.0,
+        b as f32 / 255.0,
+        None,
+    ))
+}
+
 /// Exports the document lines as a text-mode PDF file.
 ///
 /// When `fonts` is `Some`, embeds the specified TTF files and computes
@@ -304,6 +395,8 @@ pub fn export_pdf(
         match line {
             DocumentLine::Text(l) | DocumentLine::Code(l) | DocumentLine::AsciiArt(l) => {
                 let mut x = MARGIN_LEFT_MM;
+                let mut last_fg: Option<RatatuiColor> = None;
+
                 for span in &l.spans {
                     let raw = span.content.to_string();
                     let text = strip_osc8(&raw);
@@ -322,10 +415,22 @@ pub fn export_pdf(
                         (false, false) => (&font_set.regular, font_set.char_width_regular),
                     };
 
+                    // Set foreground color, avoiding redundant PDF operations.
+                    let fg = span.style.fg.unwrap_or(RatatuiColor::Reset);
+                    if last_fg != Some(fg) {
+                        current_layer.set_fill_color(ratatui_fg_to_pdf(fg));
+                        last_fg = Some(fg);
+                    }
+
                     current_layer.use_text(&text, FONT_SIZE_PT, Mm(x), Mm(y), font);
 
                     let char_count = text.chars().count();
                     x += char_count as f32 * cw;
+                }
+
+                // Reset to black so non-colored lines default to black text.
+                if last_fg.is_some() {
+                    current_layer.set_fill_color(pdf_rgb(0, 0, 0));
                 }
                 y -= LINE_HEIGHT_MM;
             }
@@ -559,5 +664,76 @@ mod tests {
         // Non-OSC-8 escape sequences should be preserved (not stripped).
         let input = "text\x1b[31mred\x1b[0m";
         assert_eq!(strip_osc8(input), "text\x1b[31mred\x1b[0m");
+    }
+
+    #[test]
+    fn test_ansi256_standard_colors() {
+        assert_eq!(ansi256_to_rgb(0), (0, 0, 0));
+        assert_eq!(ansi256_to_rgb(1), (205, 0, 0));
+        assert_eq!(ansi256_to_rgb(15), (255, 255, 255));
+    }
+
+    #[test]
+    fn test_ansi256_color_cube() {
+        // Index 16 = (0,0,0), index 21 = (0,0,255), index 196 = (255,0,0)
+        assert_eq!(ansi256_to_rgb(16), (0, 0, 0));
+        assert_eq!(ansi256_to_rgb(21), (0, 0, 255));
+        assert_eq!(ansi256_to_rgb(196), (255, 0, 0));
+    }
+
+    #[test]
+    fn test_ansi256_grayscale_ramp() {
+        assert_eq!(ansi256_to_rgb(232), (8, 8, 8));
+        assert_eq!(ansi256_to_rgb(255), (238, 238, 238));
+    }
+
+    #[test]
+    fn test_ratatui_fg_to_pdf_rgb() {
+        use ratatui::style::Color;
+        let pdf_color = ratatui_fg_to_pdf(Color::Rgb(128, 64, 32));
+        // Verify it's an RGB color by checking the type via into_vec.
+        let vec = pdf_color.into_vec();
+        assert_eq!(vec.len(), 3, "RGB color should produce 3 components");
+        assert!((vec[0] - 128.0 / 255.0).abs() < 0.01);
+        assert!((vec[1] - 64.0 / 255.0).abs() < 0.01);
+        assert!((vec[2] - 32.0 / 255.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn test_ratatui_fg_to_pdf_named_colors() {
+        use ratatui::style::Color;
+        // Black should produce (0, 0, 0).
+        let vec = ratatui_fg_to_pdf(Color::Black).into_vec();
+        assert_eq!(vec, [0.0, 0.0, 0.0]);
+        // Reset should also produce black.
+        let vec = ratatui_fg_to_pdf(Color::Reset).into_vec();
+        assert_eq!(vec, [0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn test_export_pdf_with_colored_spans() {
+        use ratatui::style::Color;
+        // Simulate ASCII art: each span has a single char with RGB color.
+        let colored_spans: Vec<Span> = vec![
+            Span::styled("R", Style::default().fg(Color::Rgb(255, 0, 0))),
+            Span::styled("G", Style::default().fg(Color::Rgb(0, 255, 0))),
+            Span::styled("B", Style::default().fg(Color::Rgb(0, 0, 255))),
+        ];
+        let lines = vec![
+            DocumentLine::AsciiArt(Line::from(colored_spans)),
+            DocumentLine::Text(Line::from(Span::styled("plain", Style::default()))),
+        ];
+        let path = std::env::temp_dir().join("mdink_test_colored.pdf");
+        let result = export_pdf(&lines, &path, None);
+        assert!(result.is_ok(), "Colored PDF export failed: {result:?}");
+
+        let bytes = std::fs::read(&path).unwrap();
+        // PDF content streams should contain "rg" operators (RGB fill color).
+        // The R span: 1 0 0 rg, G span: 0 1 0 rg, B span: 0 0 1 rg.
+        let content = String::from_utf8_lossy(&bytes);
+        assert!(content.contains("1 0 0 rg"), "PDF should contain red fill color op");
+        assert!(content.contains("0 1 0 rg"), "PDF should contain green fill color op");
+        assert!(content.contains("0 0 1 rg"), "PDF should contain blue fill color op");
+        let _ = std::fs::remove_file(&path);
     }
 }
