@@ -35,7 +35,7 @@ dirs = "5"
 # Phase 6
 ureq = "3"
 # Phase 7 – PDF export
-printpdf = "0.7"
+krilla = { version = "0.6", features = ["simple-text", "raster-images"] }
 toml = "0.8"
 ttf-parser = "0.24"
 

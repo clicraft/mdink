@@ -7,6 +7,7 @@
             lines,
             total_height: line_count,
             headings: Vec::new(),
+            images: vec![],
         }
     }
 
@@ -168,6 +169,7 @@
             lines,
             total_height: line_count,
             headings,
+            images: vec![],
         }
     }
 
@@ -414,6 +416,7 @@
             lines,
             total_height,
             headings: Vec::new(),
+            images: vec![],
         }
     }
 

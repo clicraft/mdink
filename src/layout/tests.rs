@@ -718,11 +718,12 @@
             alt_text: "test".to_string(),
             width_cells: 16,
             height_cells: 5,
+            source_path: None,
         }];
         let doc = flatten_default(&blocks,80);
         assert_eq!(doc.total_height, 5, "image should reserve height_cells lines");
         assert!(
-            matches!(&doc.lines[0], DocumentLine::ImageStart { protocol_index: 0, height: 5 }),
+            matches!(&doc.lines[0], DocumentLine::ImageStart { protocol_index: 0, width: 16, height: 5 }),
             "first line should be ImageStart"
         );
         for i in 1..5 {
@@ -730,6 +731,24 @@
                 matches!(&doc.lines[i], DocumentLine::ImageContinuation),
                 "line {i} should be ImageContinuation"
             );
+        }
+    }
+
+    #[test]
+    fn test_layout_image_start_propagates_width() {
+        let blocks = vec![RenderedBlock::Image {
+            protocol_index: 0,
+            alt_text: "narrow".to_string(),
+            width_cells: 20,
+            height_cells: 3,
+            source_path: None,
+        }];
+        let doc = flatten_default(&blocks, 80);
+        match &doc.lines[0] {
+            DocumentLine::ImageStart { width, .. } => {
+                assert_eq!(*width, 20);
+            }
+            _ => panic!("expected ImageStart"),
         }
     }
 
@@ -810,6 +829,7 @@
         let blocks = vec![RenderedBlock::AsciiImage {
             lines,
             alt_text: "test".to_string(),
+            source_path: None,
         }];
         let doc = flatten_default(&blocks, 80);
         assert_eq!(doc.total_height, 2, "each image line becomes a DocumentLine");
@@ -883,6 +903,7 @@
                 TableCell::Block(RenderedBlock::AsciiImage {
                     lines: image_lines,
                     alt_text: "test".to_string(),
+                    source_path: None,
                 }),
             ]],
         }];
@@ -915,6 +936,7 @@
             rows: vec![vec![TableCell::Block(RenderedBlock::AsciiImage {
                 lines: vec![wide_line],
                 alt_text: "wide".to_string(),
+                source_path: None,
             })]],
         }];
         // Use a narrow terminal (15 cols) so the image must be truncated.
@@ -972,6 +994,7 @@
                 TableCell::Block(RenderedBlock::AsciiImage {
                     lines: image_lines,
                     alt_text: "synth".to_string(),
+                    source_path: None,
                 }),
             ]],
         }];
@@ -1037,10 +1060,12 @@
                 TableCell::Block(RenderedBlock::AsciiImage {
                     lines: short_img,
                     alt_text: "s".to_string(),
+                    source_path: None,
                 }),
                 TableCell::Block(RenderedBlock::AsciiImage {
                     lines: tall_img,
                     alt_text: "t".to_string(),
+                    source_path: None,
                 }),
             ]],
         }];
@@ -1123,6 +1148,7 @@
             rows: vec![vec![TableCell::Block(RenderedBlock::AsciiImage {
                 lines: vec![],
                 alt_text: "empty".to_string(),
+                source_path: None,
             })]],
         }];
         let doc = flatten_default(&blocks, 40);

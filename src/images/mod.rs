@@ -5,7 +5,7 @@
 //! `ImageManager`, which owns the `Picker` and `StatefulProtocol` instances.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use color_eyre::eyre::{self, eyre};
 use image::imageops::FilterType;
@@ -17,6 +17,13 @@ use ratatui_image::protocol::StatefulProtocol;
 
 /// Maximum image file size (10 MB). Prevents OOM during decode.
 const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
+
+/// Maximum sane font cell width in pixels. Values above this indicate
+/// a broken `Picker::from_query_stdio()` result (common under Windows DPI scaling on WSL).
+const FONT_WIDTH_MAX: u16 = 50;
+
+/// Maximum sane font cell height in pixels.
+const FONT_HEIGHT_MAX: u16 = 100;
 
 /// Default font cell size in pixels (width, height) when no picker is available.
 /// Typical terminal fonts are 8px wide × 16px tall. Used by ASCII art rendering
@@ -84,6 +91,11 @@ impl ImageManager {
         self.force_ascii
     }
 
+    /// Returns the base directory used for resolving relative image paths.
+    pub fn base_path(&self) -> &Path {
+        &self.base_path
+    }
+
     /// Updates the maximum width (e.g. after terminal resize or refresh).
     pub fn update_max_width(&mut self, width: u16) {
         self.max_width = width;
@@ -119,6 +131,16 @@ impl ImageManager {
     /// is no graphics support.
     pub fn load_image(&mut self, src: &str) -> eyre::Result<(usize, u16, u16)> {
         let picker = self.picker.as_ref().ok_or_else(|| eyre!("no graphics support"))?;
+
+        // Reject if the picker's font size is outside a sane range. DPI scaling
+        // on WSL can cause wildly inaccurate values that amplify image dimensions.
+        let (fw, fh) = picker.font_size();
+        if fw == 0 || fh == 0 || fw > FONT_WIDTH_MAX || fh > FONT_HEIGHT_MAX {
+            return Err(eyre!(
+                "detected font size {}x{} outside safe range; use --ascii-images",
+                fw, fh
+            ));
+        }
 
         let path = self.base_path.join(src);
 
@@ -158,6 +180,9 @@ impl ImageManager {
             h_cells = (h_cells as f64 * scale).ceil() as u16;
         }
         h_cells = h_cells.max(1);
+        // Cap height to prevent extreme vertical allocation from wrong font_size.
+        let max_h = self.max_width.saturating_mul(2).max(1);
+        h_cells = h_cells.min(max_h);
 
         let protocol = picker.new_resize_protocol(dyn_img);
         let index = self.protocols.len();

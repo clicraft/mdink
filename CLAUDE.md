@@ -37,7 +37,7 @@ No stage imports from a later stage. The `Highlighter` from `highlight.rs` is pa
 | `renderer.rs` | `&App` | writes to frame | — |
 | `app.rs` | keyboard events | scroll state mutation | `App` |
 | `font_detect.rs` | env vars + config files | TTF file paths | `ResolvedFonts` |
-| `pdf.rs` | `&[DocumentLine]` + fonts | PDF file on disk | — |
+| `pdf.rs` | `&PreRenderedDocument` + fonts | PDF file on disk | — |
 
 ### `RenderedBlock` — the IR
 
@@ -78,17 +78,21 @@ Code block comments are forced to `ITALIC` via a color-matching heuristic: `reso
 
 ### PDF export and font embedding
 
-`pdf.rs` exports the document as a text-mode PDF using `printpdf` 0.7. Font handling has two critical workarounds:
+`pdf.rs` exports the document as a text-mode PDF using **krilla** 0.6 (pure Rust, built on `pdf-writer`). It replaced `printpdf` 0.7 which had broken image embedding (incompatible `image` crate version), broken font descriptors (required post-processing raw PDF bytes), and broken SMask dimensions for non-square images.
 
-**1. printpdf font descriptor bug.** printpdf 0.7 sets `Flags 32` (Nonsymbolic) and `ItalicAngle 0` for ALL embedded fonts, even italic variants. PDF viewers use these descriptors to decide whether to use the embedded font or substitute a system font. Without `FixedPitch` (bit 0) and `Italic` (bit 6), viewers like Adobe Reader substitute a proportional serif font for italic slots. `fix_font_descriptors()` post-processes the raw PDF bytes to patch:
-- F0/F1 (Regular/Bold): `Flags 33` (FixedPitch + Nonsymbolic)
-- F2/F3 (Italic/BoldItalic): `Flags 97` (FixedPitch + Nonsymbolic + Italic)
+**krilla key facts:**
+- Coordinates are **PDF points** (1pt = 1/72"), **Y-down** from top-left (unlike printpdf's mm/Y-up).
+- `Font::new(data, index)` returns `Option<Font>` (not `Result`). Lives in `krilla::text::Font`.
+- `Image::from_png()` / `from_jpeg()` return `Result<Image, String>`. Live in `krilla::image::Image`.
+- `Surface` has `push_transform()`/`pop()` that **must be balanced** — panics on drop if not.
+- `Document::finish()` returns `KrillaResult<Vec<u8>>`. `KrillaError` does **not** implement `Display`, so use `{e:?}` (Debug) format.
+- Only one `Page` can borrow `Document` at a time; `Surface` cannot outlive its `Page`. Drop order matters: `surface.finish()` before `page.finish()`.
 
-These are same-length byte replacements ("32"→"33"/"97"), so no PDF structure offsets change.
+**Image embedding:** Images are loaded from their original file paths (tracked via `EmbeddedImage` in `PreRenderedDocument`). PNG is tried first, then JPEG. Images are scaled to fit the usable page width at 300 DPI, preserving aspect ratio, never upscaling. On failure, rendering falls through to ASCII art text.
 
-**2. Terminal font detection must not blindly probe all configs.** On WSL, config files from multiple terminals coexist. The old code probed every config file on disk as a "last resort", which picked up an Alacritty config with Iosevka/Victor Mono while WezTerm was the running terminal. `detect_terminal_font()` now only probes configs when an env var confirms the terminal is running (`TERM_PROGRAM`, `WEZTERM_PANE`, `KITTY_PID`, `ALACRITTY_WINDOW_ID`, `WT_SESSION`, etc.). When none match, it falls back to JetBrains Mono (WezTerm's default).
+**Terminal font detection** must not blindly probe all configs. On WSL, config files from multiple terminals coexist. `detect_terminal_font()` only probes configs when an env var confirms the terminal is running (`TERM_PROGRAM`, `WEZTERM_PANE`, `KITTY_PID`, `ALACRITTY_WINDOW_ID`, `WT_SESSION`, etc.). When none match, it falls back to JetBrains Mono (WezTerm's default).
 
-**Font cascade:** `--pdf-font` > terminal config > JetBrains Mono > Courier (built-in).
+**Font cascade:** `--pdf-font` > terminal config > `fc-match monospace` > error with clear message.
 
 ### Invariants to preserve
 
@@ -99,7 +103,9 @@ These are same-length byte replacements ("32"→"33"/"97"), so no PDF structure 
 - **Terminal restore:** `TERMINAL_ACTIVE` flag in `main.rs` ensures the panic hook only restores the terminal if it was successfully initialized. Never remove this flag.
 - **Leaf module:** `highlight.rs` never imports from other mdink modules. syntect types must not leak into parser, layout, or renderer.
 - **Leaf module:** `font_detect.rs` never imports from other mdink modules. Same isolation as `highlight.rs`.
-- **PDF font descriptors:** `fix_font_descriptors()` must run after `doc.save()` to patch printpdf's broken Flags. If printpdf is upgraded, verify whether this workaround is still needed.
+- **krilla Surface balance:** Every `push_transform()` / `push_clip_path()` must have a matching `pop()`. Surface panics on drop if unbalanced. No early returns between push/pop pairs.
+- **krilla drop order:** `surface.finish()` before `page.finish()` — Surface borrows Page, Page borrows Document. Rust's reverse drop order handles this if declared in the right order, but explicit `.finish()` calls make intent clear.
+- **KrillaError has no Display:** Use `format!("{e:?}")` not `format!("{e}")` when mapping `doc.finish()` errors.
 - **Terminal detection:** `detect_terminal_font()` must only probe config files for terminals confirmed by env vars. Never blindly probe all configs — on WSL, stale configs from other terminals cause wrong font embedding.
 
 ### Resize handling

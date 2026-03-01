@@ -4,6 +4,8 @@
 //! a markdown source string and produces a `Vec<RenderedBlock>` — the
 //! intermediate representation consumed by the layout engine.
 
+use std::path::PathBuf;
+
 use pulldown_cmark::{
     Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
 };
@@ -64,6 +66,8 @@ pub enum RenderedBlock {
         width_cells: u16,
         /// Image height in terminal cell rows.
         height_cells: u16,
+        /// Resolved path to the original image file (for PDF embedding).
+        source_path: Option<PathBuf>,
     },
     /// A colored ASCII art rendering of an image (used when no graphics protocol is available).
     AsciiImage {
@@ -71,6 +75,8 @@ pub enum RenderedBlock {
         lines: Vec<Line<'static>>,
         /// Alt text for accessibility.
         alt_text: String,
+        /// Resolved path to the original image file (for PDF embedding).
+        source_path: Option<PathBuf>,
     },
     /// An image that could not be loaded (missing file, no graphics support, etc.).
     ImageFallback {
@@ -337,6 +343,7 @@ impl<'a> ParseContext<'a> {
                         self.emit_ascii_or_fallback(&dest_url, alt_buffer);
                     } else {
                         // Terminal supports a graphics protocol — try native rendering.
+                        let resolved = self.images.base_path().join(&dest_url);
                         match self.images.load_image(&dest_url) {
                             Ok((protocol_index, width_cells, height_cells)) => {
                                 self.emit_block(RenderedBlock::Image {
@@ -344,6 +351,7 @@ impl<'a> ParseContext<'a> {
                                     alt_text: alt_buffer,
                                     width_cells,
                                     height_cells,
+                                    source_path: Some(resolved),
                                 });
                             }
                             Err(e) => {
@@ -603,9 +611,14 @@ impl<'a> ParseContext<'a> {
 
     /// Attempts ASCII art rendering; falls back to `ImageFallback` on error.
     fn emit_ascii_or_fallback(&mut self, dest_url: &str, alt_text: String) {
+        let resolved = self.images.base_path().join(dest_url);
         match self.images.load_ascii_image(dest_url) {
             Ok(lines) => {
-                self.emit_block(RenderedBlock::AsciiImage { lines, alt_text });
+                self.emit_block(RenderedBlock::AsciiImage {
+                    lines,
+                    alt_text,
+                    source_path: Some(resolved),
+                });
             }
             Err(e) => {
                 eprintln!("warning: {e}");

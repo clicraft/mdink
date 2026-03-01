@@ -151,14 +151,15 @@ pub fn draw(frame: &mut Frame, app: &App, images: &mut ImageManager) {
                     let paragraph = Paragraph::new(line.clone());
                     frame.render_widget(paragraph, line_area);
                 }
-                DocumentLine::ImageStart { protocol_index, height } => {
+                DocumentLine::ImageStart { protocol_index, width, height } => {
                     let available = content_area.height.saturating_sub(i as u16);
                     let render_height = (*height).min(available);
-                    if render_height > 0 {
+                    let render_width = (*width).min(content_area.width);
+                    if render_height > 0 && render_width > 0 {
                         let img_area = Rect {
                             x: content_area.x,
                             y,
-                            width: content_area.width,
+                            width: render_width,
                             height: render_height,
                         };
                         let protocol = images.get_protocol(*protocol_index);

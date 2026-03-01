@@ -877,7 +877,7 @@
         let blocks = super::parse("![gradient](gradient.png)", h(), &mut im, &theme);
         let ascii = blocks.iter().find(|b| matches!(b, RenderedBlock::AsciiImage { .. }));
         assert!(ascii.is_some(), "picker=None + valid image should produce AsciiImage");
-        if let Some(RenderedBlock::AsciiImage { lines, alt_text }) = ascii {
+        if let Some(RenderedBlock::AsciiImage { lines, alt_text, .. }) = ascii {
             assert!(!lines.is_empty(), "AsciiImage should have lines");
             assert_eq!(alt_text, "gradient");
         }
@@ -955,7 +955,7 @@
             let blocks = super::parse(md, h(), &mut im, &theme);
             let ascii = blocks.iter().find(|b| matches!(b, RenderedBlock::AsciiImage { .. }));
             assert!(ascii.is_some(), "{expected_alt}: should produce AsciiImage");
-            if let Some(RenderedBlock::AsciiImage { lines, alt_text }) = ascii {
+            if let Some(RenderedBlock::AsciiImage { lines, alt_text, .. }) = ascii {
                 assert!(!lines.is_empty(), "{expected_alt}: should have lines");
                 assert_eq!(alt_text, expected_alt);
                 // 256×256 with default font (8×16) → 32 wide × 16 tall (fits in 80 cols).
@@ -1080,7 +1080,7 @@
                 assert_eq!(rows[0].len(), 2, "row has two cells");
                 // First cell should be an AsciiImage block.
                 match &rows[0][0] {
-                    TableCell::Block(RenderedBlock::AsciiImage { lines, alt_text }) => {
+                    TableCell::Block(RenderedBlock::AsciiImage { lines, alt_text, .. }) => {
                         assert!(!lines.is_empty(), "AsciiImage should have lines");
                         assert_eq!(alt_text, "gradient");
                     }
@@ -1134,7 +1134,7 @@
                 assert_eq!(rows.len(), 1);
 
                 let a_lines = match &rows[0][0] {
-                    TableCell::Block(RenderedBlock::AsciiImage { lines, alt_text }) => {
+                    TableCell::Block(RenderedBlock::AsciiImage { lines, alt_text, .. }) => {
                         assert_eq!(alt_text, "gradient");
                         assert_eq!(lines.len(), 8, "gradient.png → 120/16 = 8 rows");
                         assert_eq!(
@@ -1153,7 +1153,7 @@
                 };
 
                 let b_lines = match &rows[0][1] {
-                    TableCell::Block(RenderedBlock::AsciiImage { lines, alt_text }) => {
+                    TableCell::Block(RenderedBlock::AsciiImage { lines, alt_text, .. }) => {
                         assert_eq!(alt_text, "GitLab");
                         assert_eq!(lines.len(), 16, "gitlab-logo.png → 256/16 = 16 rows");
                         assert_eq!(

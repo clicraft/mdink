@@ -233,7 +233,7 @@ fn main() -> color_eyre::Result<()> {
             .parent()
             .unwrap_or(Path::new("."));
         let pdf_path = compute_pdf_path(source_dir, file);
-        match pdf::export_pdf(&pdf_doc.lines, &pdf_path, resolved.as_ref()) {
+        match pdf::export_pdf(&pdf_doc, &pdf_path, resolved.as_ref()) {
             Ok(()) => {
                 eprintln!("Exported: {}", pdf_path.display());
                 let _ = open_with_system_viewer(&pdf_path);
@@ -699,7 +699,7 @@ fn run_event_loop(
                     let pdf_cols = pdf::usable_columns(resolved.as_ref());
                     let pdf_doc = layout::flatten(blocks, pdf_cols, &app.theme);
                     let pdf_path = compute_pdf_path(&app.source_path, &app.filename);
-                    match pdf::export_pdf(&pdf_doc.lines, &pdf_path, resolved.as_ref()) {
+                    match pdf::export_pdf(&pdf_doc, &pdf_path, resolved.as_ref()) {
                         Ok(()) => {
                             app.status_message =
                                 Some(format!("Exported: {} | o:open", pdf_path.display()));

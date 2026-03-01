@@ -4,6 +4,8 @@
 //! the block-level IR from the parser and produces a flat sequence of
 //! `DocumentLine`s sized to fit a given terminal width.
 
+use std::path::PathBuf;
+
 use pulldown_cmark::Alignment;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -11,6 +13,20 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::parser::{ListItem, RenderedBlock, StyledSpan, TableCell};
 use crate::theme::{self, MarkdownTheme};
+
+/// Metadata for embedding an original image in PDF export.
+///
+/// Collected during layout alongside heading metadata. The PDF exporter
+/// uses this to embed the original PNG/JPG instead of ASCII art text.
+/// The terminal renderer ignores this entirely.
+pub struct EmbeddedImage {
+    /// Resolved path to the original image file.
+    pub path: PathBuf,
+    /// Index of the first `DocumentLine` for this image.
+    pub start_line: usize,
+    /// Number of `DocumentLine`s this image spans.
+    pub height_lines: usize,
+}
 
 /// Metadata for a heading captured during layout for outline navigation.
 pub struct HeadingEntry {
@@ -33,6 +49,8 @@ pub struct PreRenderedDocument {
     pub total_height: usize,
     /// Headings (h1–h3) collected during layout for outline navigation.
     pub headings: Vec<HeadingEntry>,
+    /// Original image paths for PDF embedding (indexed by start line).
+    pub images: Vec<EmbeddedImage>,
 }
 
 /// A single line of the pre-rendered document.
@@ -50,7 +68,7 @@ pub enum DocumentLine {
     /// A line of colored ASCII art (no wrapping, no code-block background).
     AsciiArt(Line<'static>),
     /// The first line of an image — triggers rendering at draw time.
-    ImageStart { protocol_index: usize, height: u16 },
+    ImageStart { protocol_index: usize, width: u16, height: u16 },
     /// Continuation lines for an image — reserves vertical space for scrolling.
     ImageContinuation,
 }
@@ -63,6 +81,7 @@ pub enum DocumentLine {
 pub fn flatten(blocks: &[RenderedBlock], width: u16, theme: &MarkdownTheme) -> PreRenderedDocument {
     let mut lines: Vec<DocumentLine> = Vec::new();
     let mut headings: Vec<HeadingEntry> = Vec::new();
+    let mut images: Vec<EmbeddedImage> = Vec::new();
     // Clamp to minimum width of 1 to avoid undefined textwrap behavior.
     let width = (width as usize).max(1);
 
@@ -84,11 +103,30 @@ pub fn flatten(blocks: &[RenderedBlock], width: u16, theme: &MarkdownTheme) -> P
             }
         }
 
+        // Collect image metadata for PDF embedding (same pattern as headings).
+        match block {
+            RenderedBlock::AsciiImage { source_path: Some(path), lines: img_lines, .. } => {
+                images.push(EmbeddedImage {
+                    path: path.clone(),
+                    start_line: lines.len(),
+                    height_lines: img_lines.len(),
+                });
+            }
+            RenderedBlock::Image { source_path: Some(path), height_cells, .. } => {
+                images.push(EmbeddedImage {
+                    path: path.clone(),
+                    start_line: lines.len(),
+                    height_lines: *height_cells as usize,
+                });
+            }
+            _ => {}
+        }
+
         lines.extend(flatten_single_block(block, width, 0, theme));
     }
 
     let total_height = lines.len();
-    PreRenderedDocument { lines, total_height, headings }
+    PreRenderedDocument { lines, total_height, headings, images }
 }
 
 /// Flattens a single `RenderedBlock` into a `Vec<DocumentLine>`.
@@ -146,7 +184,7 @@ fn flatten_single_block(block: &RenderedBlock, width: usize, list_depth: usize, 
         // Phase 4: images are rendered by the renderer via StatefulImage.
         // Layout emits ImageStart for the first row (renderer draws there) and
         // ImageContinuation for remaining rows (reserve scroll space).
-        RenderedBlock::Image { protocol_index, height_cells, alt_text, .. } => {
+        RenderedBlock::Image { protocol_index, width_cells, height_cells, alt_text, .. } => {
             let height = *height_cells;
             if height == 0 {
                 // Degenerate case: emit a fallback text line so the image
@@ -156,7 +194,7 @@ fn flatten_single_block(block: &RenderedBlock, width: usize, list_depth: usize, 
                 )))];
             }
             let mut lines = Vec::with_capacity(height as usize);
-            lines.push(DocumentLine::ImageStart { protocol_index: *protocol_index, height });
+            lines.push(DocumentLine::ImageStart { protocol_index: *protocol_index, width: *width_cells, height });
             for _ in 1..height {
                 lines.push(DocumentLine::ImageContinuation);
             }
