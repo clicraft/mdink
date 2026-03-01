@@ -28,13 +28,12 @@
     }
 
     #[test]
-    fn test_highlight_empty_code() {
+    fn test_highlight_empty_input_edge_cases() {
+        // Empty code produces no lines.
         let lines = highlighter().highlight_code("", "rust", DEFAULT_THEME);
         assert!(lines.is_empty(), "empty code should produce no lines");
-    }
 
-    #[test]
-    fn test_highlight_empty_language() {
+        // Empty language still produces output.
         let code = "plain text\n";
         let lines = highlighter().highlight_code(code, "", DEFAULT_THEME);
         assert_eq!(lines.len(), 1);
@@ -100,10 +99,22 @@
     }
 
     #[test]
-    fn test_highlight_python_code() {
+    fn test_highlight_known_languages() {
+        // Python.
         let code = "def hello():\n    print(\"world\")\n";
         let lines = highlighter().highlight_code(code, "python", DEFAULT_THEME);
         assert_eq!(lines.len(), 2);
+
+        // PowerShell.
+        let code = "Get-Process | Where-Object { $_.CPU -gt 10 }\n";
+        let lines = highlighter().highlight_code(code, "ps1", DEFAULT_THEME);
+        assert!(!lines.is_empty(), "PowerShell code should produce lines");
+        let has_color = lines.iter().any(|line| {
+            line.spans
+                .iter()
+                .any(|span| span.style.fg != Some(Color::default()))
+        });
+        assert!(has_color, "PowerShell code should have syntax coloring");
     }
 
     // ── Font slot strategy tests ────────────────────────────────
@@ -139,19 +150,6 @@
     }
 
     // ── PowerShell syntax tests ─────────────────────────────────
-
-    #[test]
-    fn test_highlight_powershell_code() {
-        let code = "Get-Process | Where-Object { $_.CPU -gt 10 }\n";
-        let lines = highlighter().highlight_code(code, "ps1", DEFAULT_THEME);
-        assert!(!lines.is_empty(), "PowerShell code should produce lines");
-        let has_color = lines.iter().any(|line| {
-            line.spans
-                .iter()
-                .any(|span| span.style.fg != Some(Color::default()))
-        });
-        assert!(has_color, "PowerShell code should have syntax coloring");
-    }
 
     #[test]
     fn test_highlight_powershell_token_alias() {

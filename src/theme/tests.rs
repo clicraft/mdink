@@ -5,13 +5,15 @@ use super::*;
 // ── Color parsing ────────────────────────────────────────────────────────────
 
 #[test]
-fn test_parse_color_hex() {
+fn test_parse_color_hex_variants() {
+    // With hash prefix.
     assert_eq!(parse_color("#ff5500"), Some(Color::Rgb(255, 85, 0)));
-}
-
-#[test]
-fn test_parse_color_hex_no_hash() {
+    // Without hash prefix.
     assert_eq!(parse_color("ff5500"), Some(Color::Rgb(255, 85, 0)));
+    // All zeros.
+    assert_eq!(parse_color("#000000"), Some(Color::Rgb(0, 0, 0)));
+    // All 0xff.
+    assert_eq!(parse_color("#ffffff"), Some(Color::Rgb(255, 255, 255)));
 }
 
 #[test]
@@ -35,36 +37,18 @@ fn test_parse_color_named() {
 }
 
 #[test]
-fn test_parse_color_empty() {
+fn test_parse_color_invalid_inputs() {
+    // Empty string.
     assert_eq!(parse_color(""), None);
-}
-
-#[test]
-fn test_parse_color_whitespace_only() {
+    // Whitespace only.
     assert_eq!(parse_color("   "), None);
-}
-
-#[test]
-fn test_parse_color_invalid() {
+    // Unknown name.
     assert_eq!(parse_color("notacolor"), None);
-}
-
-#[test]
-fn test_parse_color_three_digit_hex_rejected() {
     // 3-digit hex like CSS shorthand is NOT supported — must be 6 digits.
     assert_eq!(parse_color("#f00"), None);
     assert_eq!(parse_color("f00"), None);
 }
 
-#[test]
-fn test_parse_color_hex_all_zeros() {
-    assert_eq!(parse_color("#000000"), Some(Color::Rgb(0, 0, 0)));
-}
-
-#[test]
-fn test_parse_color_hex_all_ff() {
-    assert_eq!(parse_color("#ffffff"), Some(Color::Rgb(255, 255, 255)));
-}
 
 // ── Style conversion helpers ────────────────────────────────────────────────
 
@@ -152,15 +136,14 @@ fn test_quote_prefix_style_with_border_fg() {
 }
 
 #[test]
-fn test_table_header_style() {
+fn test_table_styles() {
+    // Header style.
     let t = TableStyle { header_bold: true, header_fg: Some("red".to_string()), ..Default::default() };
     let style = table_header_style(&t);
     assert_eq!(style.fg, Some(Color::Red));
     assert!(style.add_modifier.contains(Modifier::BOLD));
-}
 
-#[test]
-fn test_table_border_style() {
+    // Border style.
     let t = TableStyle { border_dim: true, border_fg: Some("240".to_string()), ..Default::default() };
     let style = table_border_style(&t);
     assert_eq!(style.fg, Some(Color::Indexed(240)));
@@ -225,21 +208,11 @@ fn test_list_style_none_when_no_color() {
 // ── Theme loading ────────────────────────────────────────────────────────────
 
 #[test]
-fn test_load_builtin_dark() {
-    let theme = load_theme("dark").expect("dark theme should load");
-    assert_eq!(theme.name, "dark");
-}
-
-#[test]
-fn test_load_builtin_light() {
-    let theme = load_theme("light").expect("light theme should load");
-    assert_eq!(theme.name, "light");
-}
-
-#[test]
-fn test_load_builtin_dracula() {
-    let theme = load_theme("dracula").expect("dracula theme should load");
-    assert_eq!(theme.name, "dracula");
+fn test_load_builtin_themes() {
+    for name in &["dark", "light", "dracula"] {
+        let theme = load_theme(name).expect(&format!("{name} theme should load"));
+        assert_eq!(theme.name, *name);
+    }
 }
 
 #[test]
@@ -450,30 +423,34 @@ fn test_sanitize_truncates_long_heading() {
 }
 
 #[test]
-fn test_sanitize_empty_thematic_break_char() {
+fn test_sanitize_replaces_empty_defaults() {
+    // Empty thematic break char gets default.
     let json = r#"{"name": "empty_rule", "thematic_break": {"char": ""}}"#;
     let mut theme: MarkdownTheme = serde_json::from_str(json).expect("parse");
     assert!(theme.thematic_break.char_.is_empty());
     theme.sanitize();
     assert_eq!(theme.thematic_break.char_, "─");
-}
 
-#[test]
-fn test_sanitize_empty_block_quote_prefix() {
+    // Empty block quote prefix gets default.
     let json = r#"{"name": "no_border", "block_quote": {"prefix": ""}}"#;
     let mut theme: MarkdownTheme = serde_json::from_str(json).expect("parse");
     assert!(theme.block_quote.prefix.is_empty());
     theme.sanitize();
     assert_eq!(theme.block_quote.prefix, "│ ");
-}
 
-#[test]
-fn test_sanitize_empty_bullet_vec() {
+    // Empty bullet vec gets default.
     let json = r#"{"name": "no_bullets", "list": {"bullet": []}}"#;
     let mut theme: MarkdownTheme = serde_json::from_str(json).expect("parse");
     assert!(theme.list.bullet.is_empty());
     theme.sanitize();
     assert_eq!(theme.list.bullet, vec!["•"]);
+
+    // Zero indent_size gets default.
+    let json = r#"{"name": "flat", "list": {"indent_size": 0}}"#;
+    let mut theme: MarkdownTheme = serde_json::from_str(json).expect("parse");
+    assert_eq!(theme.list.indent_size, 0);
+    theme.sanitize();
+    assert_eq!(theme.list.indent_size, 2);
 }
 
 #[test]
@@ -488,15 +465,6 @@ fn test_sanitize_outline_width_percent_clamped() {
     let mut theme2: MarkdownTheme = serde_json::from_str(json2).expect("parse");
     theme2.sanitize();
     assert_eq!(theme2.outline.width_percent, 33, "outline width_percent should be clamped to maximum 33");
-}
-
-#[test]
-fn test_sanitize_zero_indent_size() {
-    let json = r#"{"name": "flat", "list": {"indent_size": 0}}"#;
-    let mut theme: MarkdownTheme = serde_json::from_str(json).expect("parse");
-    assert_eq!(theme.list.indent_size, 0);
-    theme.sanitize();
-    assert_eq!(theme.list.indent_size, 2);
 }
 
 #[test]
@@ -644,16 +612,15 @@ fn test_strip_colors_preserves_modifiers() {
 // ── Search style tests ───────────────────────────────────────────────────
 
 #[test]
-fn test_search_match_style_default() {
+fn test_search_styles_default() {
     let s = SearchStyle::default();
+
+    // Match style.
     let style = search_match_style(&s);
     assert_eq!(style.fg, Some(Color::Black));
     assert_eq!(style.bg, Some(Color::Yellow));
-}
 
-#[test]
-fn test_search_focused_style_default() {
-    let s = SearchStyle::default();
+    // Focused style.
     let style = search_focused_style(&s);
     assert_eq!(style.fg, Some(Color::Black));
     assert_eq!(style.bg, Some(Color::LightCyan));

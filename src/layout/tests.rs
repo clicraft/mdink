@@ -180,22 +180,20 @@
     }
 
     #[test]
-    fn test_layout_unicode_emoji_no_panic() {
-        let blocks = vec![RenderedBlock::Paragraph {
+    fn test_layout_unicode_text_no_panic() {
+        // Emoji
+        let blocks_emoji = vec![RenderedBlock::Paragraph {
             content: vec![plain_span("Hello 🌍 world 🎉 test 🚀 more text here for wrapping")],
         }];
-        // Should not panic on emoji at any width.
-        let doc = flatten_default(&blocks,15);
-        assert!(doc.total_height >= 1);
-    }
+        let doc_emoji = flatten_default(&blocks_emoji, 15);
+        assert!(doc_emoji.total_height >= 1);
 
-    #[test]
-    fn test_layout_cjk_text_no_panic() {
-        let blocks = vec![RenderedBlock::Paragraph {
+        // CJK
+        let blocks_cjk = vec![RenderedBlock::Paragraph {
             content: vec![plain_span("日本語のテキスト処理テスト")],
         }];
-        let doc = flatten_default(&blocks,10);
-        assert!(doc.total_height >= 1);
+        let doc_cjk = flatten_default(&blocks_cjk, 10);
+        assert!(doc_cjk.total_height >= 1);
     }
 
     #[test]
@@ -261,19 +259,17 @@
     }
 
     #[test]
-    fn test_layout_code_block_empty_language_no_label() {
-        let blocks = vec![RenderedBlock::CodeBlock {
+    fn test_layout_code_block_language_label() {
+        // Empty language: no label line
+        let blocks_empty = vec![RenderedBlock::CodeBlock {
             language: String::new(),
             highlighted_lines: vec![make_code_line("code")],
         }];
-        let doc = flatten_default(&blocks,80);
-        // No language → no label line, just the code line.
-        assert_eq!(doc.total_height, 1);
-    }
+        let doc_empty = flatten_default(&blocks_empty, 80);
+        assert_eq!(doc_empty.total_height, 1);
 
-    #[test]
-    fn test_layout_code_block_with_language_has_label() {
-        let blocks = vec![RenderedBlock::CodeBlock {
+        // With language: label line present
+        let blocks_rust = vec![RenderedBlock::CodeBlock {
             language: "rust".to_string(),
             highlighted_lines: vec![
                 make_code_line("fn main() {"),
@@ -281,11 +277,10 @@
                 make_code_line("}"),
             ],
         }];
-        let doc = flatten_default(&blocks,80);
+        let doc_rust = flatten_default(&blocks_rust, 80);
         // 1 label + 3 code lines = 4
-        assert_eq!(doc.total_height, 4);
-        // First line should be the label.
-        if let DocumentLine::Code(label_line) = &doc.lines[0] {
+        assert_eq!(doc_rust.total_height, 4);
+        if let DocumentLine::Code(label_line) = &doc_rust.lines[0] {
             let text: String = label_line.spans.iter().map(|s| s.content.as_ref()).collect();
             assert!(text.contains("rust"), "label should contain language name");
         } else {
@@ -425,26 +420,22 @@
     }
 
     #[test]
-    fn test_layout_block_quote_pipe_prefix() {
+    fn test_layout_block_quote_prefix_and_content() {
         let blocks = vec![RenderedBlock::BlockQuote {
-            children: vec![make_paragraph_block("Quoted text")],
+            children: vec![make_paragraph_block("Hello from the quote")],
         }];
-        let doc = flatten_default(&blocks,80);
+        let doc = flatten_default(&blocks, 80);
         assert!(!doc.lines.is_empty());
+
+        // All lines have pipe prefix
         for line in &doc.lines {
             if let DocumentLine::Text(l) = line {
                 let text: String = l.spans.iter().map(|s| s.content.as_ref()).collect();
                 assert!(text.starts_with("│ "), "block quote lines must start with │ , got: {text}");
             }
         }
-    }
 
-    #[test]
-    fn test_layout_block_quote_content_preserved() {
-        let blocks = vec![RenderedBlock::BlockQuote {
-            children: vec![make_paragraph_block("Hello from the quote")],
-        }];
-        let doc = flatten_default(&blocks,80);
+        // Content is preserved
         let all_text: String = doc.lines.iter().filter_map(|l| {
             if let DocumentLine::Text(line) = l {
                 Some(line.spans.iter().map(|s| s.content.as_ref()).collect::<String>())
@@ -491,23 +482,14 @@
             ],
             rows: vec![vec![make_cell("foo"), make_cell("42")]],
         }];
-        let doc = flatten_default(&blocks,80);
+        let doc = flatten_default(&blocks, 80);
         // Header + separator + 1 data row = 3 lines.
         assert_eq!(doc.total_height, 3);
         for line in &doc.lines {
             assert!(matches!(line, DocumentLine::Text(_)), "table lines should be Text");
         }
-    }
 
-    #[test]
-    fn test_layout_table_separator_contains_dashes() {
-        let blocks = vec![RenderedBlock::Table {
-            headers: vec![make_cell("Col")],
-            alignments: vec![pulldown_cmark::Alignment::None],
-            rows: vec![vec![make_cell("val")]],
-        }];
-        let doc = flatten_default(&blocks,80);
-        // Second line is the separator.
+        // Separator line (index 1) contains dashes
         if let DocumentLine::Text(sep_line) = &doc.lines[1] {
             let text: String = sep_line.spans.iter().map(|s| s.content.as_ref()).collect();
             assert!(text.contains('─'), "separator should contain ─, got: {text}");
@@ -712,7 +694,8 @@
     }
 
     #[test]
-    fn test_layout_image_start_reserves_height() {
+    fn test_layout_image_start_dimensions() {
+        // Height reservation and continuation lines
         let blocks = vec![RenderedBlock::Image {
             protocol_index: 0,
             alt_text: "test".to_string(),
@@ -720,7 +703,7 @@
             height_cells: 5,
             source_path: None,
         }];
-        let doc = flatten_default(&blocks,80);
+        let doc = flatten_default(&blocks, 80);
         assert_eq!(doc.total_height, 5, "image should reserve height_cells lines");
         assert!(
             matches!(&doc.lines[0], DocumentLine::ImageStart { protocol_index: 0, width: 16, height: 5 }),
@@ -732,19 +715,17 @@
                 "line {i} should be ImageContinuation"
             );
         }
-    }
 
-    #[test]
-    fn test_layout_image_start_propagates_width() {
-        let blocks = vec![RenderedBlock::Image {
+        // Width propagation
+        let blocks2 = vec![RenderedBlock::Image {
             protocol_index: 0,
             alt_text: "narrow".to_string(),
             width_cells: 20,
             height_cells: 3,
             source_path: None,
         }];
-        let doc = flatten_default(&blocks, 80);
-        match &doc.lines[0] {
+        let doc2 = flatten_default(&blocks2, 80);
+        match &doc2.lines[0] {
             DocumentLine::ImageStart { width, .. } => {
                 assert_eq!(*width, 20);
             }
@@ -770,15 +751,6 @@
         assert_eq!(doc.headings[1].text, "Section");
         assert_eq!(doc.headings[2].level, 3);
         assert_eq!(doc.headings[2].text, "Sub");
-    }
-
-    #[test]
-    fn test_flatten_no_headings() {
-        let blocks = vec![
-            RenderedBlock::Paragraph { content: vec![plain_span("Just text")] },
-        ];
-        let doc = flatten_default(&blocks, 80);
-        assert!(doc.headings.is_empty());
     }
 
     #[test]
@@ -1188,24 +1160,6 @@
     }
 
     #[test]
-    fn test_layout_no_url_no_osc8() {
-        let blocks = vec![RenderedBlock::Paragraph {
-            content: vec![plain_span("hello")],
-        }];
-        let doc = flatten_default(&blocks, 80);
-        match &doc.lines[0] {
-            DocumentLine::Text(line) => {
-                let full_text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
-                assert!(
-                    !full_text.contains("\x1b]8"),
-                    "plain text should not contain OSC 8 sequences"
-                );
-            }
-            _ => panic!("expected Text line"),
-        }
-    }
-
-    #[test]
     fn test_layout_url_ignored_does_not_leak_into_text() {
         // With OSC 8 disabled, the URL should not appear in the output at all.
         let blocks = vec![RenderedBlock::Paragraph {
@@ -1255,8 +1209,9 @@
     }
 
     #[test]
-    fn test_escape_no_leak_standalone_link() {
-        let blocks = vec![RenderedBlock::Paragraph {
+    fn test_escape_no_leak_link_variants() {
+        // Standalone link
+        let blocks1 = vec![RenderedBlock::Paragraph {
             content: vec![
                 plain_span("A standalone link: "),
                 StyledSpan {
@@ -1266,13 +1221,10 @@
                 },
             ],
         }];
-        let doc = flatten_default(&blocks, 80);
-        assert_no_escape_sequences(&doc);
-    }
+        assert_no_escape_sequences(&flatten_default(&blocks1, 80));
 
-    #[test]
-    fn test_escape_no_leak_multiple_links() {
-        let blocks = vec![RenderedBlock::Paragraph {
+        // Multiple links
+        let blocks2 = vec![RenderedBlock::Paragraph {
             content: vec![
                 plain_span("Links: "),
                 StyledSpan {
@@ -1295,13 +1247,35 @@
                 plain_span("."),
             ],
         }];
-        let doc = flatten_default(&blocks, 80);
-        assert_no_escape_sequences(&doc);
+        assert_no_escape_sequences(&flatten_default(&blocks2, 80));
+
+        // Bare URL as link text
+        let blocks3 = vec![RenderedBlock::Paragraph {
+            content: vec![StyledSpan {
+                text: "https://example.com".to_string(),
+                style: Style::default().add_modifier(Modifier::ITALIC),
+                url: Some("https://example.com".to_string()),
+            }],
+        }];
+        assert_no_escape_sequences(&flatten_default(&blocks3, 80));
+
+        // Link with code inside (bold+italic)
+        let blocks4 = vec![RenderedBlock::Paragraph {
+            content: vec![StyledSpan {
+                text: "cargo install".to_string(),
+                style: Style::default()
+                    .add_modifier(Modifier::BOLD)
+                    .add_modifier(Modifier::ITALIC),
+                url: Some("https://doc.rust-lang.org/cargo/".to_string()),
+            }],
+        }];
+        assert_no_escape_sequences(&flatten_default(&blocks4, 80));
     }
 
     #[test]
-    fn test_escape_no_leak_link_with_bold_inside() {
-        let blocks = vec![RenderedBlock::Paragraph {
+    fn test_escape_no_leak_link_complex() {
+        // Link with bold inside
+        let blocks1 = vec![RenderedBlock::Paragraph {
             content: vec![
                 StyledSpan {
                     text: "Important".to_string(),
@@ -1317,41 +1291,10 @@
                 },
             ],
         }];
-        let doc = flatten_default(&blocks, 80);
-        assert_no_escape_sequences(&doc);
-    }
+        assert_no_escape_sequences(&flatten_default(&blocks1, 80));
 
-    #[test]
-    fn test_escape_no_leak_link_with_code_inside() {
-        let blocks = vec![RenderedBlock::Paragraph {
-            content: vec![StyledSpan {
-                text: "cargo install".to_string(),
-                style: Style::default()
-                    .add_modifier(Modifier::BOLD)
-                    .add_modifier(Modifier::ITALIC),
-                url: Some("https://doc.rust-lang.org/cargo/".to_string()),
-            }],
-        }];
-        let doc = flatten_default(&blocks, 80);
-        assert_no_escape_sequences(&doc);
-    }
-
-    #[test]
-    fn test_escape_no_leak_bare_url_as_link_text() {
-        let blocks = vec![RenderedBlock::Paragraph {
-            content: vec![StyledSpan {
-                text: "https://example.com".to_string(),
-                style: Style::default().add_modifier(Modifier::ITALIC),
-                url: Some("https://example.com".to_string()),
-            }],
-        }];
-        let doc = flatten_default(&blocks, 80);
-        assert_no_escape_sequences(&doc);
-    }
-
-    #[test]
-    fn test_escape_no_leak_link_wrapping_across_lines() {
-        let blocks = vec![RenderedBlock::Paragraph {
+        // Link wrapping across lines
+        let blocks2 = vec![RenderedBlock::Paragraph {
             content: vec![
                 plain_span("Start "),
                 StyledSpan {
@@ -1362,9 +1305,9 @@
                 plain_span(" end."),
             ],
         }];
-        let doc = flatten_default(&blocks, 40);
-        assert!(doc.total_height > 1, "should wrap to multiple lines");
-        assert_no_escape_sequences(&doc);
+        let doc2 = flatten_default(&blocks2, 40);
+        assert!(doc2.total_height > 1, "should wrap to multiple lines");
+        assert_no_escape_sequences(&doc2);
     }
 
     #[test]

@@ -643,34 +643,36 @@ mod tests {
     }
 
     #[test]
-    fn test_strip_osc8_no_sequences() {
+    fn test_strip_osc8_basic() {
+        // No sequences (plain text passthrough).
         assert_eq!(strip_osc8("plain text"), "plain text");
-    }
 
-    #[test]
-    fn test_strip_osc8_link() {
+        // Single link.
         let input = "\x1b]8;;https://example.com\x1b\\hyperlinks\x1b]8;;\x1b\\";
         assert_eq!(strip_osc8(input), "hyperlinks");
-    }
 
-    #[test]
-    fn test_strip_osc8_mixed() {
-        let input = "before \x1b]8;;https://x.com\x1b\\link\x1b]8;;\x1b\\ after";
-        assert_eq!(strip_osc8(input), "before link after");
-    }
-
-    #[test]
-    fn test_strip_osc8_empty_result() {
-        // An OSC 8 open+close with no visible text.
+        // OSC 8 open+close with no visible text → empty result.
         let input = "\x1b]8;;https://x.com\x1b\\\x1b]8;;\x1b\\";
         assert_eq!(strip_osc8(input), "");
     }
 
     #[test]
-    fn test_strip_osc8_multiple_links() {
-        // Multiple OSC 8 links in one string.
+    fn test_strip_osc8_complex() {
+        // Mixed: text before and after link.
+        let input = "before \x1b]8;;https://x.com\x1b\\link\x1b]8;;\x1b\\ after";
+        assert_eq!(strip_osc8(input), "before link after");
+
+        // Multiple links in one string.
         let input = "\x1b]8;;https://github.com\x1b\\GitHub\x1b]8;;\x1b\\ and \x1b]8;;https://crates.io\x1b\\crates.io\x1b]8;;\x1b\\ and \x1b]8;;https://docs.rs\x1b\\docs.rs\x1b]8;;\x1b\\";
         assert_eq!(strip_osc8(input), "GitHub and crates.io and docs.rs");
+
+        // Link containing bold text: open-link, bold-text, close-link.
+        let input = "\x1b]8;;https://example.com/release\x1b\\Important\x1b]8;;\x1b\\\x1b]8;;https://example.com/release\x1b\\ release notes\x1b]8;;\x1b\\";
+        assert_eq!(strip_osc8(input), "Important release notes");
+
+        // Bare URL as visible text.
+        let input = "\x1b]8;;https://example.com\x1b\\https://example.com\x1b]8;;\x1b\\";
+        assert_eq!(strip_osc8(input), "https://example.com");
     }
 
     #[test]
@@ -681,19 +683,6 @@ mod tests {
     }
 
     #[test]
-    fn test_strip_osc8_bold_inside_link() {
-        // Link containing bold text: open-link, bold-text, close-link.
-        let input = "\x1b]8;;https://example.com/release\x1b\\Important\x1b]8;;\x1b\\\x1b]8;;https://example.com/release\x1b\\ release notes\x1b]8;;\x1b\\";
-        assert_eq!(strip_osc8(input), "Important release notes");
-    }
-
-    #[test]
-    fn test_strip_osc8_bare_url_as_text() {
-        let input = "\x1b]8;;https://example.com\x1b\\https://example.com\x1b]8;;\x1b\\";
-        assert_eq!(strip_osc8(input), "https://example.com");
-    }
-
-    #[test]
     fn test_strip_osc8_preserves_non_osc_escapes() {
         // Non-OSC-8 escape sequences should be preserved (not stripped).
         let input = "text\x1b[31mred\x1b[0m";
@@ -701,33 +690,28 @@ mod tests {
     }
 
     #[test]
-    fn test_ansi256_standard_colors() {
+    fn test_ansi256_to_rgb() {
+        // Standard colors.
         assert_eq!(ansi256_to_rgb(0), (0, 0, 0));
         assert_eq!(ansi256_to_rgb(1), (205, 0, 0));
         assert_eq!(ansi256_to_rgb(15), (255, 255, 255));
-    }
 
-    #[test]
-    fn test_ansi256_color_cube() {
-        // Index 16 = (0,0,0), index 21 = (0,0,255), index 196 = (255,0,0)
+        // Color cube: index 16 = (0,0,0), index 21 = (0,0,255), index 196 = (255,0,0).
         assert_eq!(ansi256_to_rgb(16), (0, 0, 0));
         assert_eq!(ansi256_to_rgb(21), (0, 0, 255));
         assert_eq!(ansi256_to_rgb(196), (255, 0, 0));
-    }
 
-    #[test]
-    fn test_ansi256_grayscale_ramp() {
+        // Grayscale ramp.
         assert_eq!(ansi256_to_rgb(232), (8, 8, 8));
         assert_eq!(ansi256_to_rgb(255), (238, 238, 238));
     }
 
     #[test]
-    fn test_ratatui_color_to_rgb_direct() {
+    fn test_ratatui_fg_to_pdf() {
+        // Direct RGB.
         assert_eq!(ratatui_color_to_rgb(RatatuiColor::Rgb(128, 64, 32)), (128, 64, 32));
-    }
 
-    #[test]
-    fn test_ratatui_color_to_rgb_named() {
+        // Named colors.
         assert_eq!(ratatui_color_to_rgb(RatatuiColor::Black), (0, 0, 0));
         assert_eq!(ratatui_color_to_rgb(RatatuiColor::Reset), (0, 0, 0));
         assert_eq!(ratatui_color_to_rgb(RatatuiColor::Red), (205, 0, 0));

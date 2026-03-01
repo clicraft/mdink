@@ -738,7 +738,8 @@ mod tests {
     }
 
     #[test]
-    fn test_outline_rows_include_separators() {
+    fn test_outline_rows_separator_placement() {
+        // Separators are inserted between headings, not before the first.
         let headings = vec![heading(1, "A"), heading(2, "B"), heading(3, "C")];
         let style = theme::OutlinePanelStyle::default();
         let rows = build_outline_visual_rows(&headings, 40, 0, &style);
@@ -751,14 +752,10 @@ mod tests {
         // compute_outline_scroll's rposition stops at real content rows.
         assert_eq!(rows[1].heading_index, 1, "separator before B tagged with B's index");
         assert_eq!(rows[3].heading_index, 2, "separator before C tagged with C's index");
-    }
 
-    #[test]
-    fn test_outline_no_separator_before_first() {
+        // No separator before the first heading.
         let headings = vec![heading(1, "First"), heading(2, "Second")];
-        let style = theme::OutlinePanelStyle::default();
         let rows = build_outline_visual_rows(&headings, 40, 0, &style);
-        // First row must be the first heading, not a blank.
         assert!(!rows[0].text.is_empty());
         assert!(rows[0].text.contains("First"));
     }
@@ -783,13 +780,12 @@ mod tests {
     // ── compute_outline_scroll tests ────────────────────────────────
 
     #[test]
-    fn test_scroll_empty_rows() {
+    fn test_scroll_degenerate_inputs() {
+        // Empty rows.
         let rows: Vec<OutlineVisualRow> = vec![];
         assert_eq!(compute_outline_scroll(&rows, 0, 0, 5), 0);
-    }
 
-    #[test]
-    fn test_scroll_zero_visible() {
+        // Zero visible rows.
         let headings = vec![heading(1, "A")];
         let style = theme::OutlinePanelStyle::default();
         let rows = build_outline_visual_rows(&headings, 40, 0, &style);

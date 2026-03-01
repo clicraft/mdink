@@ -85,22 +85,18 @@
     }
 
     #[test]
-    fn test_app_scroll_percent_short_document() {
-        let app = make_app(3, 10);
-        // Document fits in viewport → 100%.
-        assert_eq!(app.scroll_percent(), 100);
-    }
+    fn test_app_scroll_percent_fits_in_viewport() {
+        // Zero lines
+        let app0 = make_app(0, 10);
+        assert_eq!(app0.scroll_percent(), 100);
 
-    #[test]
-    fn test_app_scroll_percent_zero_lines() {
-        let app = make_app(0, 10);
-        assert_eq!(app.scroll_percent(), 100);
-    }
+        // One line
+        let app1 = make_app(1, 10);
+        assert_eq!(app1.scroll_percent(), 100);
 
-    #[test]
-    fn test_app_scroll_percent_one_line() {
-        let app = make_app(1, 10);
-        assert_eq!(app.scroll_percent(), 100);
+        // Short document (3 lines, viewport 10)
+        let app3 = make_app(3, 10);
+        assert_eq!(app3.scroll_percent(), 100);
     }
 
     #[test]
@@ -119,27 +115,30 @@
     }
 
     #[test]
-    fn test_app_handle_key_quit_q() {
-        let mut app = make_app(10, 5);
-        let key = KeyEvent::new(KeyCode::Char('q'), KeyModifiers::empty());
-        app.handle_key(key);
-        assert!(app.quit);
+    fn test_app_handle_key_quit() {
+        // 'q' quits
+        let mut app_q = make_app(10, 5);
+        app_q.handle_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::empty()));
+        assert!(app_q.quit);
+
+        // Esc quits
+        let mut app_esc = make_app(10, 5);
+        app_esc.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::empty()));
+        assert!(app_esc.quit);
     }
 
     #[test]
-    fn test_app_handle_key_quit_esc() {
-        let mut app = make_app(10, 5);
-        let key = KeyEvent::new(KeyCode::Esc, KeyModifiers::empty());
-        app.handle_key(key);
-        assert!(app.quit);
-    }
+    fn test_app_handle_key_scroll_jk() {
+        // 'j' scrolls down
+        let mut app_j = make_app(20, 5);
+        app_j.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::empty()));
+        assert_eq!(app_j.scroll_offset, 1);
 
-    #[test]
-    fn test_app_handle_key_scroll_j() {
-        let mut app = make_app(20, 5);
-        let key = KeyEvent::new(KeyCode::Char('j'), KeyModifiers::empty());
-        app.handle_key(key);
-        assert_eq!(app.scroll_offset, 1);
+        // 'k' scrolls up
+        let mut app_k = make_app(20, 5);
+        app_k.scroll_offset = 5;
+        app_k.handle_key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::empty()));
+        assert_eq!(app_k.scroll_offset, 4);
     }
 
     #[test]
@@ -150,15 +149,6 @@
         app.handle_key(key);
         assert!(app.refresh_requested);
         assert!(!app.quit, "r should not quit");
-    }
-
-    #[test]
-    fn test_app_handle_key_scroll_k() {
-        let mut app = make_app(20, 5);
-        app.scroll_offset = 5;
-        let key = KeyEvent::new(KeyCode::Char('k'), KeyModifiers::empty());
-        app.handle_key(key);
-        assert_eq!(app.scroll_offset, 4);
     }
 
     // ── Outline tests ────────────────────────────────────────────────
@@ -314,47 +304,41 @@
     // ── Outline resize tests ────────────────────────────────────────
 
     #[test]
-    fn test_outline_grow() {
-        let mut app = make_app_with_headings(20, 5, sample_headings());
-        app.handle_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::empty()));
-        app.needs_reflatten = false;
+    fn test_outline_resize() {
+        // Grow: > increases width by 2
+        let mut app_grow = make_app_with_headings(20, 5, sample_headings());
+        app_grow.handle_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::empty()));
+        app_grow.needs_reflatten = false;
+        app_grow.handle_key(KeyEvent::new(KeyCode::Char('>'), KeyModifiers::empty()));
+        assert_eq!(app_grow.outline_width_percent, Some(27)); // 25 default + 2
+        assert!(app_grow.needs_reflatten);
 
-        app.handle_key(KeyEvent::new(KeyCode::Char('>'), KeyModifiers::empty()));
-        assert_eq!(app.outline_width_percent, Some(27)); // 25 default + 2
-        assert!(app.needs_reflatten);
+        // Shrink: < decreases width by 2
+        let mut app_shrink = make_app_with_headings(20, 5, sample_headings());
+        app_shrink.handle_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::empty()));
+        app_shrink.needs_reflatten = false;
+        app_shrink.handle_key(KeyEvent::new(KeyCode::Char('<'), KeyModifiers::empty()));
+        assert_eq!(app_shrink.outline_width_percent, Some(23)); // 25 default - 2
+        assert!(app_shrink.needs_reflatten);
     }
 
     #[test]
-    fn test_outline_shrink() {
-        let mut app = make_app_with_headings(20, 5, sample_headings());
-        app.handle_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::empty()));
-        app.needs_reflatten = false;
+    fn test_outline_resize_bounds() {
+        // Grow capped at 33%
+        let mut app_cap = make_app_with_headings(20, 5, sample_headings());
+        app_cap.handle_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::empty()));
+        app_cap.outline_width_percent = Some(32);
+        app_cap.needs_reflatten = false;
+        app_cap.handle_key(KeyEvent::new(KeyCode::Char('>'), KeyModifiers::empty()));
+        assert_eq!(app_cap.outline_width_percent, Some(33));
 
-        app.handle_key(KeyEvent::new(KeyCode::Char('<'), KeyModifiers::empty()));
-        assert_eq!(app.outline_width_percent, Some(23)); // 25 default - 2
-        assert!(app.needs_reflatten);
-    }
-
-    #[test]
-    fn test_outline_grow_capped_at_33() {
-        let mut app = make_app_with_headings(20, 5, sample_headings());
-        app.handle_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::empty()));
-        app.outline_width_percent = Some(32);
-        app.needs_reflatten = false;
-
-        app.handle_key(KeyEvent::new(KeyCode::Char('>'), KeyModifiers::empty()));
-        assert_eq!(app.outline_width_percent, Some(33));
-    }
-
-    #[test]
-    fn test_outline_shrink_floored_at_10() {
-        let mut app = make_app_with_headings(20, 5, sample_headings());
-        app.handle_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::empty()));
-        app.outline_width_percent = Some(11);
-        app.needs_reflatten = false;
-
-        app.handle_key(KeyEvent::new(KeyCode::Char('<'), KeyModifiers::empty()));
-        assert_eq!(app.outline_width_percent, Some(10));
+        // Shrink floored at 10%
+        let mut app_floor = make_app_with_headings(20, 5, sample_headings());
+        app_floor.handle_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::empty()));
+        app_floor.outline_width_percent = Some(11);
+        app_floor.needs_reflatten = false;
+        app_floor.handle_key(KeyEvent::new(KeyCode::Char('<'), KeyModifiers::empty()));
+        assert_eq!(app_floor.outline_width_percent, Some(10));
     }
 
     #[test]

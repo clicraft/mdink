@@ -592,9 +592,27 @@ bold_italic_font Fira Code Bold Italic
     }
 
     #[test]
-    fn test_parse_kitty_no_font_returns_none() {
-        let content = "# only comments\nfont_size 14\n";
-        assert!(parse_kitty_content(content).is_none());
+    fn test_parse_configs_no_font_returns_none() {
+        // Kitty: no font_family line.
+        assert!(parse_kitty_content("# only comments\nfont_size 14\n").is_none());
+
+        // Alacritty: no [font] section.
+        assert!(parse_alacritty_content("[window]\nopacity = 0.9\n").is_none());
+
+        // Ghostty: no font-family key.
+        assert!(parse_ghostty_content("font-size = 14\ntheme = dracula\n").is_none());
+
+        // WezTerm: no font call.
+        assert!(parse_wezterm_content("config.color_scheme = 'Dracula'\n").is_none());
+
+        // Windows Terminal: no font face.
+        let wt_content = r#"{
+            "profiles": {
+                "defaults": {},
+                "list": [{ "name": "PowerShell" }]
+            }
+        }"#;
+        assert!(parse_windows_terminal_content(wt_content).is_none());
     }
 
     #[test]
@@ -632,14 +650,6 @@ family = "Fira Code"
         assert_eq!(fonts.bold.as_deref(), Some("Fira Code"));
     }
 
-    #[test]
-    fn test_parse_alacritty_no_font_section() {
-        let content = r#"
-[window]
-opacity = 0.9
-"#;
-        assert!(parse_alacritty_content(content).is_none());
-    }
 
     #[test]
     fn test_parse_ghostty_basic() {
@@ -668,11 +678,6 @@ font-family-bold-italic = Iosevka Bold Italic
         assert_eq!(fonts.bold_italic.as_deref(), Some("Iosevka Bold Italic"));
     }
 
-    #[test]
-    fn test_parse_ghostty_no_font_returns_none() {
-        let content = "font-size = 14\ntheme = dracula\n";
-        assert!(parse_ghostty_content(content).is_none());
-    }
 
     #[test]
     fn test_parse_wezterm_function_call() {
@@ -700,11 +705,6 @@ return config
         assert_eq!(fonts.normal, "Iosevka");
     }
 
-    #[test]
-    fn test_parse_wezterm_no_font() {
-        let content = "config.color_scheme = 'Dracula'\n";
-        assert!(parse_wezterm_content(content).is_none());
-    }
 
     #[test]
     fn test_parse_windows_terminal_defaults_font() {
@@ -735,19 +735,10 @@ return config
         assert_eq!(fonts.normal, "JetBrains Mono");
     }
 
-    #[test]
-    fn test_parse_windows_terminal_no_font() {
-        let content = r#"{
-            "profiles": {
-                "defaults": {},
-                "list": [{ "name": "PowerShell" }]
-            }
-        }"#;
-        assert!(parse_windows_terminal_content(content).is_none());
-    }
 
     #[test]
-    fn test_extract_quoted_after_parens() {
+    fn test_extract_quoted_after() {
+        // Parentheses with double and single quotes.
         assert_eq!(
             extract_quoted_after("(\"Hello\")"),
             Some("Hello".to_string())
@@ -756,18 +747,14 @@ return config
             extract_quoted_after("('World')"),
             Some("World".to_string())
         );
-    }
 
-    #[test]
-    fn test_extract_quoted_after_braces() {
+        // Braces with family = "..." syntax.
         assert_eq!(
             extract_quoted_after("{ family = \"Test\" }"),
             Some("Test".to_string())
         );
-    }
 
-    #[test]
-    fn test_extract_quoted_after_empty() {
+        // Edge cases: empty string and no delimiter.
         assert!(extract_quoted_after("(\"\")").is_none());
         assert!(extract_quoted_after("no_paren").is_none());
     }

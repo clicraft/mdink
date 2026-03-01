@@ -18,49 +18,38 @@
     }
 
     #[test]
-    fn test_image_manager_new_defaults() {
+    fn test_image_manager_accessors() {
+        // Construction defaults
         let mgr = ImageManager::new(PathBuf::from("/tmp"), None, 120, false, false);
         assert!(mgr.picker.is_none());
         assert!(mgr.protocols.is_empty());
         assert_eq!(mgr.max_width, 120);
         assert!(!mgr.no_images);
         assert!(!mgr.force_ascii);
-    }
 
-    #[test]
-    fn test_prefer_ascii_flag() {
+        // prefer_ascii flag
         let mgr_off = ImageManager::new(PathBuf::from("."), None, 80, false, false);
         assert!(!mgr_off.prefer_ascii());
-
         let mgr_on = ImageManager::new(PathBuf::from("."), None, 80, false, true);
         assert!(mgr_on.prefer_ascii());
-    }
 
-    #[test]
-    fn test_images_disabled_flag() {
-        let mgr_off = ImageManager::new(PathBuf::from("."), None, 80, true, false);
-        assert!(mgr_off.images_disabled());
-        assert!(!mgr_off.has_graphics_support());
+        // images_disabled flag
+        let mgr_disabled = ImageManager::new(PathBuf::from("."), None, 80, true, false);
+        assert!(mgr_disabled.images_disabled());
+        assert!(!mgr_disabled.has_graphics_support());
+        let mgr_enabled = ImageManager::new(PathBuf::from("."), None, 80, false, false);
+        assert!(!mgr_enabled.images_disabled());
 
-        let mgr_on = ImageManager::new(PathBuf::from("."), None, 80, false, false);
-        assert!(!mgr_on.images_disabled());
-    }
+        // clear_protocols
+        let mut mgr_clear = ImageManager::new(PathBuf::from("."), None, 80, false, false);
+        mgr_clear.clear_protocols();
+        assert!(mgr_clear.protocols.is_empty());
 
-    #[test]
-    fn test_clear_protocols() {
-        let mut mgr = ImageManager::new(PathBuf::from("."), None, 80, false, false);
-        // Simulate protocol accumulation (can't push real protocols without a picker,
-        // but we can verify the clear method exists and the vec is empty after).
-        mgr.clear_protocols();
-        assert!(mgr.protocols.is_empty());
-    }
-
-    #[test]
-    fn test_max_width_and_update() {
-        let mut mgr = ImageManager::new(PathBuf::from("."), None, 80, false, false);
-        assert_eq!(mgr.max_width, 80);
-        mgr.update_max_width(120);
-        assert_eq!(mgr.max_width, 120);
+        // max_width and update
+        let mut mgr_width = ImageManager::new(PathBuf::from("."), None, 80, false, false);
+        assert_eq!(mgr_width.max_width, 80);
+        mgr_width.update_max_width(120);
+        assert_eq!(mgr_width.max_width, 120);
     }
 
     #[test]

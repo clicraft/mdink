@@ -26,20 +26,6 @@
     }
 
     #[test]
-    fn test_parser_heading_h1_produces_heading_block() {
-        let blocks = parse("# Hello", h());
-        assert_eq!(blocks.len(), 1);
-        match &blocks[0] {
-            RenderedBlock::Heading { level, content } => {
-                assert_eq!(*level, 1);
-                assert_eq!(content.len(), 1);
-                assert_eq!(content[0].text, "Hello");
-            }
-            _ => panic!("expected Heading block"),
-        }
-    }
-
-    #[test]
     fn test_parser_heading_all_levels() {
         for lvl in 1..=6 {
             let md = format!("{} Level {}", "#".repeat(lvl), lvl);
@@ -205,7 +191,8 @@
     }
 
     #[test]
-    fn test_parser_link_text_preserved() {
+    fn test_parser_link_text_and_style() {
+        // Text preservation (from test_parser_link_text_preserved).
         let blocks = parse("See [the docs](https://example.com) for details", h());
         assert_eq!(blocks.len(), 1);
         match &blocks[0] {
@@ -226,17 +213,26 @@
             }
             _ => panic!("expected Paragraph block"),
         }
+
+        // Italic style on link text (from test_parser_link_text_has_italic).
+        let blocks = parse("[click here](https://example.com)", h());
+        assert_eq!(blocks.len(), 1);
+        match &blocks[0] {
+            RenderedBlock::Paragraph { content } => {
+                assert_eq!(content[0].text, "click here");
+                assert!(
+                    content[0].style.add_modifier.contains(Modifier::ITALIC),
+                    "link text should have ITALIC"
+                );
+            }
+            _ => panic!("expected Paragraph block"),
+        }
     }
 
     #[test]
-    fn test_parser_image_alt_text_preserved() {
-        // Phase 4: images become ImageFallback blocks (load fails in tests
-        // because no Picker is available and the path doesn't exist).
-        // The alt text must be preserved in the fallback block.
+    fn test_parser_image_fallback_preserves_alt_text() {
+        // Alt text preservation (from test_parser_image_alt_text_preserved).
         let blocks = parse("![alt text](image.png)", h());
-        // pulldown-cmark wraps a standalone image in a Paragraph; that becomes
-        // an empty Paragraph + an ImageFallback block (or just ImageFallback
-        // depending on the event sequence). Accept either form.
         let has_alt = blocks.iter().any(|b| match b {
             RenderedBlock::ImageFallback { alt_text } => alt_text.contains("alt text"),
             RenderedBlock::Paragraph { content } => {
@@ -245,6 +241,14 @@
             _ => false,
         });
         assert!(has_alt, "alt text 'alt text' not found in any block; got {blocks_len} blocks", blocks_len = blocks.len());
+
+        // No picker produces fallback with correct alt text (from test_parser_image_no_picker_produces_fallback).
+        let blocks = parse("![Photo of sunset](sunset.png)", h());
+        let fallback = blocks.iter().find(|b| matches!(b, RenderedBlock::ImageFallback { .. }));
+        assert!(fallback.is_some(), "should produce ImageFallback when picker is None");
+        if let Some(RenderedBlock::ImageFallback { alt_text }) = fallback {
+            assert_eq!(alt_text, "Photo of sunset");
+        }
     }
 
     #[test]
@@ -262,17 +266,6 @@
     }
 
     // ── Phase 4: Image tests ───────────────────────────────────
-
-    #[test]
-    fn test_parser_image_no_picker_produces_fallback() {
-        // The test wrapper uses None picker, so all images degrade to fallback.
-        let blocks = parse("![Photo of sunset](sunset.png)", h());
-        let fallback = blocks.iter().find(|b| matches!(b, RenderedBlock::ImageFallback { .. }));
-        assert!(fallback.is_some(), "should produce ImageFallback when picker is None");
-        if let Some(RenderedBlock::ImageFallback { alt_text }) = fallback {
-            assert_eq!(alt_text, "Photo of sunset");
-        }
-    }
 
     #[test]
     fn test_parser_image_empty_alt_text() {
@@ -296,7 +289,8 @@
     // ── Phase 2: Code block tests ───────────────────────────────
 
     #[test]
-    fn test_parser_fenced_code_block_with_language() {
+    fn test_parser_fenced_code_block_language() {
+        // With language specified (from test_parser_fenced_code_block_with_language).
         let md = "```rust\nfn main() {}\n```";
         let blocks = parse(md, h());
         assert_eq!(blocks.len(), 1);
@@ -310,10 +304,8 @@
             }
             _ => panic!("expected CodeBlock"),
         }
-    }
 
-    #[test]
-    fn test_parser_fenced_code_block_empty_language() {
+        // Empty language (from test_parser_fenced_code_block_empty_language).
         let md = "```\nsome code\n```";
         let blocks = parse(md, h());
         assert_eq!(blocks.len(), 1);
@@ -455,21 +447,6 @@
         );
     }
 
-    #[test]
-    fn test_parser_link_text_has_italic() {
-        let blocks = parse("[click here](https://example.com)", h());
-        assert_eq!(blocks.len(), 1);
-        match &blocks[0] {
-            RenderedBlock::Paragraph { content } => {
-                assert_eq!(content[0].text, "click here");
-                assert!(
-                    content[0].style.add_modifier.contains(Modifier::ITALIC),
-                    "link text should have ITALIC"
-                );
-            }
-            _ => panic!("expected Paragraph block"),
-        }
-    }
 
     #[test]
     fn test_font_slots_file_parses_without_panic() {
@@ -587,7 +564,8 @@
     // ── Phase 3: Block quote tests ───────────────────────────────
 
     #[test]
-    fn test_parser_block_quote_has_children() {
+    fn test_parser_block_quote_basics() {
+        // Has children (from test_parser_block_quote_has_children).
         let blocks = parse("> Quoted text here", h());
         assert_eq!(blocks.len(), 1);
         match &blocks[0] {
@@ -600,10 +578,8 @@
             }
             _ => panic!("expected BlockQuote"),
         }
-    }
 
-    #[test]
-    fn test_parser_block_quote_text_preserved() {
+        // Text preserved (from test_parser_block_quote_text_preserved).
         let blocks = parse("> Hello from the quote", h());
         match &blocks[0] {
             RenderedBlock::BlockQuote { children } => {
@@ -1430,54 +1406,43 @@
     // ── LaTeX Math tests ─────────────────────────────────────────────────────
 
     #[test]
-    fn test_unicode_math_greek_letters() {
+    fn test_unicode_math_conversions() {
+        // Greek letters.
         assert_eq!(super::unicode_math("\\alpha + \\beta"), "\u{03B1} + \u{03B2}");
         assert_eq!(super::unicode_math("\\pi"), "\u{03C0}");
         assert_eq!(super::unicode_math("\\Omega"), "\u{03A9}");
-    }
 
-    #[test]
-    fn test_unicode_math_operators() {
+        // Operators.
         assert_eq!(super::unicode_math("\\leq"), "\u{2264}");
         assert_eq!(super::unicode_math("\\geq"), "\u{2265}");
         assert_eq!(super::unicode_math("\\neq"), "\u{2260}");
         assert_eq!(super::unicode_math("\\infty"), "\u{221E}");
         assert_eq!(super::unicode_math("\\times"), "\u{00D7}");
-    }
 
-    #[test]
-    fn test_unicode_math_superscript() {
+        // Superscript.
         assert_eq!(super::unicode_math("x^2"), "x\u{00B2}");
         assert_eq!(super::unicode_math("x^{23}"), "x\u{00B2}\u{00B3}");
-    }
 
-    #[test]
-    fn test_unicode_math_subscript() {
+        // Subscript.
         assert_eq!(super::unicode_math("x_0"), "x\u{2080}");
         assert_eq!(super::unicode_math("a_{12}"), "a\u{2081}\u{2082}");
-    }
 
-    #[test]
-    fn test_unicode_math_arrows() {
+        // Arrows.
         assert_eq!(super::unicode_math("\\rightarrow"), "\u{2192}");
         assert_eq!(super::unicode_math("\\Rightarrow"), "\u{21D2}");
         assert_eq!(super::unicode_math("\\leftarrow"), "\u{2190}");
     }
 
     #[test]
-    fn test_unicode_math_unrecognized_passthrough() {
+    fn test_unicode_math_edge_cases() {
+        // Empty input.
+        assert_eq!(super::unicode_math(""), "");
+
         // Unrecognized commands pass through as-is.
         assert_eq!(super::unicode_math("\\foobar"), "\\foobar");
-    }
 
-    #[test]
-    fn test_unicode_math_escaped_chars() {
+        // Escaped chars.
         assert_eq!(super::unicode_math("\\{x\\}"), "{x}");
-    }
-
-    #[test]
-    fn test_unicode_math_empty_input() {
-        assert_eq!(super::unicode_math(""), "");
     }
 
     #[test]
