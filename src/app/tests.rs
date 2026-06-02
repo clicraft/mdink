@@ -694,3 +694,30 @@
         assert_eq!(app.scroll_offset, 0);
         assert_eq!(app.search.as_ref().unwrap().query, "qj");
     }
+
+    #[test]
+    fn test_search_multibyte_query_does_not_panic() {
+        // Regression: execute_search advanced the byte cursor by `+ 1` after each
+        // match, which lands inside a multibyte character and panics on the next
+        // slice ("byte index N is not a char boundary"). Searching for any
+        // accented letter, CJK ideograph, or emoji used to abort the process.
+        // (text, single-char query, expected match count)
+        let cases: &[(&str, char, usize)] = &[
+            ("café au lait, café noir", 'é', 2),
+            ("中文 中文 中文", '中', 3),
+            ("emoji 🎉 party 🎉 fun", '🎉', 2),
+            ("plain ascii only", 'a', 2),
+        ];
+        for &(text, query, expected) in cases {
+            let mut app = make_searchable_app(&[text], 10);
+            app.handle_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::empty()));
+            app.handle_key(KeyEvent::new(KeyCode::Char(query), KeyModifiers::empty()));
+            app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()));
+            let matches = &app.search.as_ref().expect("search state present").matches;
+            assert_eq!(
+                matches.len(),
+                expected,
+                "query {query:?} in {text:?} should yield {expected} matches without panicking",
+            );
+        }
+    }

@@ -565,7 +565,17 @@ impl App {
                     byte_end,
                 });
                 // Advance past this match to find overlapping/subsequent matches.
-                search_start = byte_start + 1;
+                // Step by the matched start character's full UTF-8 length (not a
+                // single byte) so `search_start` always lands on a char boundary.
+                // A bare `+ 1` slices mid-character and panics on multibyte text
+                // (e.g. searching "é", CJK, or emoji): "byte index N is not a char
+                // boundary". `byte_start` is a char boundary (it is a match start),
+                // so advancing by the first char's length keeps overlap support.
+                search_start = byte_start
+                    + plain_lower[byte_start..]
+                        .chars()
+                        .next()
+                        .map_or(1, char::len_utf8);
                 if search_start >= plain_lower.len() {
                     break;
                 }

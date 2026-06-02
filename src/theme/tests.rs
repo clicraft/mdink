@@ -210,7 +210,7 @@ fn test_list_style_none_when_no_color() {
 #[test]
 fn test_load_builtin_themes() {
     for name in &["dark", "light", "dracula"] {
-        let theme = load_theme(name).expect(&format!("{name} theme should load"));
+        let theme = load_theme(name).unwrap_or_else(|_| panic!("{name} theme should load"));
         assert_eq!(theme.name, *name);
     }
 }
@@ -247,7 +247,7 @@ fn test_dracula_syntect_theme_is_valid() {
 fn test_all_builtin_syntect_themes_are_valid() {
     let theme_set = syntect::highlighting::ThemeSet::load_defaults();
     for name in &["dark", "light", "dracula"] {
-        let theme = load_theme(name).expect(&format!("{name} should load"));
+        let theme = load_theme(name).unwrap_or_else(|_| panic!("{name} should load"));
         assert!(
             theme_set.themes.contains_key(&theme.syntect_theme),
             "built-in theme '{name}' references syntect theme '{}' which doesn't exist",

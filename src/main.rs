@@ -198,8 +198,14 @@ fn main() -> color_eyre::Result<()> {
     };
 
     // Skip image picker query in print mode (no TUI rendering).
-    let picker = if no_images || cli.print {
+    // On WSL, terminal image protocols (Sixel/iTerm2/Kitty) report as supported
+    // but render incorrectly due to font-size misdetection through the WSL PTY.
+    // Use halfblocks on WSL: Unicode ▀▄ with fg/bg colors gives 2× vertical
+    // resolution and works on every terminal without protocol negotiation.
+    let picker = if no_images || cli.print || ascii_images {
         None
+    } else if is_wsl() {
+        Some(ratatui_image::picker::Picker::halfblocks())
     } else {
         ratatui::crossterm::terminal::enable_raw_mode().ok();
         let p = ratatui_image::picker::Picker::from_query_stdio().ok();
