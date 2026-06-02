@@ -475,7 +475,14 @@ impl<'a> ParseContext<'a> {
             Event::Start(Tag::Strong) => {
                 self.push_style(theme::inline_style(&self.theme.strong));
             }
-            Event::End(TagEnd::Emphasis | TagEnd::Strong) => self.pop_style(),
+            Event::Start(Tag::Strikethrough) => {
+                self.push_style(theme::inline_style(&self.theme.strikethrough));
+            }
+            Event::End(TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough) => self.pop_style(),
+            // Math renders inline inside cells — a block-level Paragraph cannot
+            // live in a table cell, so display math is pushed as an inline span.
+            Event::InlineMath(text) => self.push_inline_math(&text),
+            Event::DisplayMath(text) => self.push_inline_display_math(&text),
             Event::Start(Tag::Link { dest_url, .. }) => {
                 self.current_link_url = Some(dest_url.to_string());
                 self.push_style(theme::inline_style(&self.theme.link));
@@ -885,6 +892,20 @@ impl<'a> ParseContext<'a> {
             url: None,
         }];
         self.emit_block(RenderedBlock::Paragraph { content });
+    }
+
+    /// Pushes display math as an inline span instead of a block.
+    ///
+    /// Used inside table cells, where `emit_block` cannot run (a cell holds
+    /// inline spans, not block-level children).
+    fn push_inline_display_math(&mut self, text: &str) {
+        let style = theme::inline_style(&self.theme.math_display);
+        let converted = unicode_math(text);
+        self.current_spans.push(StyledSpan {
+            text: format!("$${converted}$$"),
+            style,
+            url: None,
+        });
     }
 }
 

@@ -93,6 +93,11 @@ pub fn monospace_width_ratio(path: &Path) -> Option<f32> {
     }
     let glyph_id = face.glyph_index(' ')?;
     let advance = face.glyph_hor_advance(glyph_id)? as f32;
+    // A zero/garbage advance would yield a 0.0 ratio that divides to inf columns
+    // downstream; treat it as "unknown" so callers fall back to Courier's ratio.
+    if advance <= 0.0 {
+        return None;
+    }
     Some(advance / units_per_em)
 }
 
@@ -194,18 +199,29 @@ fn detect_windows_terminal() -> Option<TerminalFonts> {
     // Windows Terminal stores settings in a package directory.
     let packages = localappdata.join("Packages");
     let entries = std::fs::read_dir(&packages).ok()?;
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let name_str = name.to_string_lossy();
-        if name_str.starts_with("Microsoft.WindowsTerminal") {
-            let settings = entry
-                .path()
-                .join("LocalState")
-                .join("settings.json");
-            if let Ok(content) = std::fs::read_to_string(&settings) {
-                if let Some(fonts) = parse_windows_terminal_content(&content) {
-                    return Some(fonts);
-                }
+    let mut candidates: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("Microsoft.WindowsTerminal")
+        })
+        .map(|e| e.path())
+        .collect();
+    // read_dir order is unspecified and both stable and Preview packages can
+    // coexist. Sort for determinism, then stably prefer the stable package
+    // (those without "Preview" in the package name) over Preview/Canary.
+    candidates.sort();
+    candidates.sort_by_key(|p| {
+        p.file_name()
+            .map(|n| n.to_string_lossy().contains("Preview"))
+            .unwrap_or(false)
+    });
+    for dir in candidates {
+        let settings = dir.join("LocalState").join("settings.json");
+        if let Ok(content) = std::fs::read_to_string(&settings) {
+            if let Some(fonts) = parse_windows_terminal_content(&content) {
+                return Some(fonts);
             }
         }
     }
@@ -362,10 +378,13 @@ fn extract_wezterm_font(content: &str) -> Option<String> {
                 return Some(family);
             }
         }
-        // Also check for config.font = wezterm.font(...)
+        // Also check for config.font = wezterm.font(...) and the fallback form
+        // config.font = wezterm.font_with_fallback({ "Primary", "Fallback" }).
         if line.contains("wezterm.font") {
             if let Some(pos) = line.find("wezterm.font") {
                 let after = &line[pos + "wezterm.font".len()..];
+                // Skip the `_with_fallback` token so the family-list argument is parsed.
+                let after = after.strip_prefix("_with_fallback").unwrap_or(after);
                 if let Some(family) = extract_quoted_after(after) {
                     return Some(family);
                 }
@@ -377,10 +396,17 @@ fn extract_wezterm_font(content: &str) -> Option<String> {
 
 /// Extracts a quoted string after optional whitespace and a `(` or `{`.
 fn extract_quoted_after(s: &str) -> Option<String> {
-    let s = s.trim_start();
-    // Skip past ( or {
-    let s = s.strip_prefix('(').or_else(|| s.strip_prefix('{'))?;
-    let s = s.trim_start();
+    let mut s = s.trim_start();
+    // Skip past any leading `(` and/or `{` — font_with_fallback nests them as
+    // `({ "Primary", ... })`, while plain font(...) / font { ... } use one.
+    let mut found_open = false;
+    while let Some(rest) = s.strip_prefix('(').or_else(|| s.strip_prefix('{')) {
+        s = rest.trim_start();
+        found_open = true;
+    }
+    if !found_open {
+        return None;
+    }
     // Handle family = "..." inside braces
     let s = if let Some(rest) = s.strip_prefix("family") {
         let rest = rest.trim_start();
@@ -525,7 +551,7 @@ fn fc_match_font(family: &str, bold: bool, italic: bool) -> Option<PathBuf> {
 
     let output = Command::new("fc-match")
         .arg("-f")
-        .arg("%{file}\n%{fontformat}\n")
+        .arg("%{file}\n%{fontformat}\n%{family}\n")
         .arg(&pattern)
         .output()
         .ok()?;
@@ -538,11 +564,24 @@ fn fc_match_font(family: &str, bold: bool, italic: bool) -> Option<PathBuf> {
     let mut lines = stdout.lines();
     let file = lines.next()?.trim();
     let format = lines.next().map(|s| s.trim().to_lowercase());
+    let matched_family = lines.next().unwrap_or("").trim();
 
     // Reject non-TrueType: printpdf 0.7 can only embed TrueType reliably.
     match format.as_deref() {
         Some("truetype" | "cff") => {}
         _ => return None,
+    }
+
+    // fc-match always returns *some* font — its job is to substitute the closest
+    // available family — so an uninstalled family silently resolves to an
+    // unrelated font and the PDF embeds the wrong glyphs/metrics. Warn (only on
+    // the base/regular request; bold/italic legitimately resolve to differently
+    // named families) when the match bears no relation to what was asked for.
+    if !bold && !italic && !family_matches(family, matched_family) {
+        eprintln!(
+            "mdink: warning: font '{family}' not found; using '{matched_family}' instead \
+             (install '{family}' or pass --pdf-font)"
+        );
     }
 
     let path = PathBuf::from(file);
@@ -551,6 +590,25 @@ fn fc_match_font(family: &str, bold: bool, italic: bool) -> Option<PathBuf> {
     } else {
         None
     }
+}
+
+/// Loose family-name match used to detect fc-match substitutions.
+///
+/// Normalizes both sides (lowercase, alphanumerics only) and returns true if
+/// either contains the other. `matched` may be a comma-separated list of
+/// localized aliases (fc-match's `%{family}`), so each alias is checked.
+fn family_matches(requested: &str, matched: &str) -> bool {
+    let norm = |s: &str| -> String {
+        s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
+    };
+    let req = norm(requested);
+    if req.is_empty() {
+        return true;
+    }
+    matched
+        .split(',')
+        .map(norm)
+        .any(|m| !m.is_empty() && (m.contains(&req) || req.contains(&m)))
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────
@@ -703,6 +761,24 @@ return config
         let content = r#"config.font = wezterm.font { family = "Iosevka" }"#;
         let fonts = parse_wezterm_content(content).unwrap();
         assert_eq!(fonts.normal, "Iosevka");
+    }
+
+    #[test]
+    fn test_parse_wezterm_font_with_fallback() {
+        // Regression: wezterm.font_with_fallback({ "Primary", ... }) was not
+        // parsed (the `_with_fallback` token and nested `({` defeated extraction).
+        let content =
+            r#"config.font = wezterm.font_with_fallback({ "JetBrains Mono", "Noto Color Emoji" })"#;
+        let fonts = parse_wezterm_content(content).unwrap();
+        assert_eq!(fonts.normal, "JetBrains Mono");
+    }
+
+    #[test]
+    fn test_family_matches_detects_substitution() {
+        assert!(family_matches("JetBrains Mono", "JetBrains Mono"));
+        assert!(family_matches("JetBrains Mono", "JetBrainsMono,JetBrains Mono"));
+        // An unrelated substitute (what fc-match returns for an uninstalled font).
+        assert!(!family_matches("Iosevka", "DejaVu Sans"));
     }
 
 

@@ -678,6 +678,24 @@
         }
     }
 
+    #[test]
+    fn test_parser_table_cell_inline_math_preserved() {
+        // Regression: inline math in a table cell fell into the catch-all and
+        // was dropped entirely (on_table_event had no InlineMath arm).
+        let md = "| Formula | Note |\n|---------|------|\n| $a+b$ | ok |";
+        let blocks = parse(md, h());
+        match &blocks[0] {
+            RenderedBlock::Table { rows, .. } => {
+                assert!(
+                    cell_text(&rows[0][0]).contains("a+b"),
+                    "inline math content must survive in the cell, got {:?}",
+                    cell_text(&rows[0][0])
+                );
+            }
+            _ => panic!("expected Table block"),
+        }
+    }
+
     // ── Phase 3: Test data integration ──────────────────────────
 
     #[test]

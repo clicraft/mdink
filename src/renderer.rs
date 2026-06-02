@@ -101,7 +101,7 @@ pub fn draw(frame: &mut Frame, app: &App, images: &mut ImageManager) {
                     let rendered = if line_matches.is_empty() {
                         line.clone()
                     } else {
-                        apply_search_highlights(line, &line_matches, app)
+                        apply_search_highlights(line, &line_matches, app, 0)
                     };
                     let paragraph = Paragraph::new(rendered);
                     frame.render_widget(paragraph, line_area);
@@ -132,7 +132,10 @@ pub fn draw(frame: &mut Frame, app: &App, images: &mut ImageManager) {
                     let code_line = if line_matches.is_empty() {
                         Line::from(spans)
                     } else {
-                        apply_search_highlights(&Line::from(spans), &line_matches, app)
+                        // The first span is a 1-byte gutter space prepended ahead
+                        // of the code text; offset match positions past it so the
+                        // highlight isn't shifted one character to the left.
+                        apply_search_highlights(&Line::from(spans), &line_matches, app, 1)
                     };
                     let paragraph = Paragraph::new(code_line);
                     frame.render_widget(paragraph, line_area);
@@ -625,11 +628,33 @@ fn draw_status_bar(frame: &mut Frame, app: &App, area: Rect) {
         app.filename, percent, current_line, total_lines, hints, theme_name
     );
 
-    // Pad the status text to fill the entire width.
-    let padded = format!("{:<width$}", status_text, width = area.width as usize);
+    // Pad the status text to fill the entire width by DISPLAY columns (not char
+    // count), and truncate if it overflows, so wide-char (CJK/emoji) filenames
+    // or messages don't spill past the bar or leave it under-filled.
+    let padded = pad_or_truncate_to_width(&status_text, area.width as usize);
     let status_line = Line::from(Span::styled(padded, status_style));
     let paragraph = Paragraph::new(status_line);
     frame.render_widget(paragraph, status_area);
+}
+
+/// Left-aligns `text` into exactly `cols` display columns: truncates on a char
+/// boundary if it is too wide, pads with spaces if it is too narrow. Uses
+/// terminal cell width so wide (CJK/emoji) characters are accounted for.
+fn pad_or_truncate_to_width(text: &str, cols: usize) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut w = 0usize;
+    for ch in text.chars() {
+        let cw = UnicodeWidthChar::width(ch).unwrap_or(0);
+        if w + cw > cols {
+            break;
+        }
+        out.push(ch);
+        w += cw;
+    }
+    if w < cols {
+        out.push_str(&" ".repeat(cols - w));
+    }
+    out
 }
 
 // ── Search highlight helpers ──────────────────────────────────────────────────
@@ -659,10 +684,16 @@ fn collect_line_matches(app: &App, line_idx: usize) -> Vec<(&SearchMatch, bool)>
 /// 1. Build a plain text string from all spans + a parallel array of original styles.
 /// 2. Mark byte ranges that are search matches with the highlight style.
 /// 3. Reconstruct spans, splitting at match boundaries.
+///
+/// `byte_offset` is added to every match offset before indexing into this
+/// line's byte map. It accounts for bytes this line prepends ahead of the
+/// searchable text (e.g. the code-block gutter space), so highlights stay
+/// aligned with the offsets recorded against the gutter-less plain text.
 fn apply_search_highlights(
     line: &Line<'static>,
     matches: &[(&SearchMatch, bool)],
     app: &App,
+    byte_offset: usize,
 ) -> Line<'static> {
     if matches.is_empty() {
         return line.clone();
@@ -689,8 +720,8 @@ fn apply_search_highlights(
     // Override styles at match ranges.
     for &(m, is_focused) in matches {
         let style = if is_focused { focused_style } else { match_style };
-        let start = m.byte_start.min(byte_styles.len());
-        let end = m.byte_end.min(byte_styles.len());
+        let start = m.byte_start.saturating_add(byte_offset).min(byte_styles.len());
+        let end = m.byte_end.saturating_add(byte_offset).min(byte_styles.len());
         for byte_style in byte_styles.iter_mut().take(end).skip(start) {
             *byte_style = style;
         }

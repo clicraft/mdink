@@ -170,16 +170,23 @@ impl ImageManager {
         let font_w = font_w.max(1) as u32;
         let font_h = font_h.max(1) as u32;
 
-        let mut w_cells = px_w.div_ceil(font_w) as u16;
-        let mut h_cells = px_h.div_ceil(font_h) as u16;
+        // Compute cell counts in u32 and clamp BEFORE casting to u16. Casting a
+        // very wide image's cell count straight to u16 wraps (e.g. 65600 -> 64),
+        // which can slip past the max_width clamp and hand an unscaled bitmap to
+        // the protocol. (load_ascii_image stays in u32 for the same reason.)
+        let mut w_cells_u32 = px_w.div_ceil(font_w);
+        let mut h_cells_u32 = px_h.div_ceil(font_h);
 
         // Scale down to fit terminal width, maintaining aspect ratio.
-        if w_cells > self.max_width && w_cells > 0 {
-            let scale = self.max_width as f64 / w_cells as f64;
-            w_cells = self.max_width;
-            h_cells = (h_cells as f64 * scale).ceil() as u16;
+        let max_w = self.max_width.max(1) as u32;
+        if w_cells_u32 > max_w {
+            let scale = max_w as f64 / w_cells_u32 as f64;
+            w_cells_u32 = max_w;
+            h_cells_u32 = (h_cells_u32 as f64 * scale).ceil() as u32;
         }
-        h_cells = h_cells.max(1);
+
+        let w_cells = w_cells_u32.clamp(1, u16::MAX as u32) as u16;
+        let mut h_cells = h_cells_u32.clamp(1, u16::MAX as u32) as u16;
         // Cap height to prevent extreme vertical allocation from wrong font_size.
         let max_h = self.max_width.saturating_mul(2).max(1);
         h_cells = h_cells.min(max_h);
@@ -238,7 +245,10 @@ impl ImageManager {
             h = (h as f64 * scale).ceil() as u32;
         }
         let w = w.max(1);
-        let h = h.max(1);
+        // Cap height (mirrors load_image) so a very tall image cannot allocate
+        // an enormous line/span vector.
+        let max_h = (self.max_width.max(1) as u32).saturating_mul(2);
+        let h = h.max(1).min(max_h);
 
         let rgb = dyn_img.resize_exact(w, h, FilterType::Triangle).to_rgb8();
 

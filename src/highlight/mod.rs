@@ -135,8 +135,15 @@ fn load_syntax_set() -> SyntaxSet {
     // PowerShell: not in syntect's defaults (Sublime's default packages omit it).
     const POWERSHELL_SYNTAX: &str =
         include_str!("../../assets/syntaxes/PowerShell.sublime-syntax");
-    if let Ok(def) = SyntaxDefinition::load_from_str(POWERSHELL_SYNTAX, true, None) {
-        builder.add(def);
+    match SyntaxDefinition::load_from_str(POWERSHELL_SYNTAX, true, None) {
+        Ok(def) => builder.add(def),
+        Err(e) => {
+            // The syntax is embedded at compile time, so a parse failure is a
+            // build-time regression, not a runtime input problem — assert in
+            // debug, and warn in release rather than silently losing the language.
+            debug_assert!(false, "bundled PowerShell syntax failed to parse: {e:?}");
+            eprintln!("mdink: warning: bundled PowerShell syntax failed to load: {e:?}");
+        }
     }
 
     builder.build()

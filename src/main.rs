@@ -85,11 +85,16 @@ fn main() -> color_eyre::Result<()> {
     }
 
     // Resolve theme: --style flag > MDINK_STYLE env var > config.style > default.
+    // Empty/whitespace-only values from any source are ignored (rather than
+    // passed to load_theme, which would fail and abort the whole program) so
+    // an empty MDINK_STYLE or `--style ""` falls through to the default theme.
+    let style_from_config = config.style.clone().filter(|s| !s.trim().is_empty());
     let theme_name = cli
         .style
         .clone()
-        .or_else(|| std::env::var("MDINK_STYLE").ok())
-        .or(config.style);
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| std::env::var("MDINK_STYLE").ok().filter(|s| !s.trim().is_empty()))
+        .or(style_from_config);
     let mut theme = match theme_name {
         Some(name) => theme::load_theme(&name)?,
         None => theme::default_theme(),
@@ -230,6 +235,17 @@ fn main() -> color_eyre::Result<()> {
     if cli.pdf {
         let pdf_font_override = cli.pdf_font.or(config.pdf_font);
         let resolved = font_detect::detect_and_resolve(pdf_font_override.as_deref());
+        // An explicitly requested font that cannot be resolved must not be
+        // silently dropped: the export proceeds with the system monospace
+        // fallback, so warn that the requested font was not used.
+        if let Some(req) = &pdf_font_override {
+            if resolved.is_none() {
+                eprintln!(
+                    "mdink: warning: requested PDF font '{req}' could not be resolved to an \
+                     embeddable (TrueType/CFF) file; using the system monospace fallback"
+                );
+            }
+        }
         // Load the print theme for PDF (matches print preview appearance).
         let print_theme = theme::load_theme("print").unwrap_or_else(|_| theme::default_theme());
         let pdf_blocks = parser::parse(&source, &highlighter, &mut image_manager, &print_theme);
@@ -646,7 +662,11 @@ fn run_event_loop(
                 }
 
                 if got_data {
-                    // Re-parse and re-flatten with new content.
+                    // Re-parse and re-flatten with new content. Clear stale image
+                    // protocols first: re-parsing the full accumulated source
+                    // re-registers every image, so without this each chunk leaks a
+                    // StatefulProtocol per image.
+                    image_manager.clear_protocols();
                     *blocks = parser::parse(source, highlighter, image_manager, &app.theme);
                     let w = compute_content_width(cols, app);
                     app.document = layout::flatten(blocks, w, &app.theme);
@@ -754,7 +774,8 @@ fn run_event_loop(
                     image_manager.update_max_width(cols);
                     image_manager.clear_protocols();
                     *blocks = parser::parse(source, highlighter, image_manager, &app.theme);
-                    app.document = layout::flatten(blocks, cols, &app.theme);
+                    let w = compute_content_width(cols, app);
+                    app.document = layout::flatten(blocks, w, &app.theme);
                     let max = app.max_scroll();
                     if app.scroll_offset > max {
                         app.scroll_offset = max;
@@ -764,6 +785,15 @@ fn run_event_loop(
             }
             Event::Resize(new_cols, _rows) => {
                 cols = new_cols;
+                // Image cell dimensions are computed at parse time from the
+                // terminal width, so a resize must re-parse to refresh them —
+                // but only when the document actually contains images, to avoid
+                // re-parsing on every resize event of a text-only document.
+                if !app.document.images.is_empty() {
+                    image_manager.update_max_width(cols);
+                    image_manager.clear_protocols();
+                    *blocks = parser::parse(source, highlighter, image_manager, &app.theme);
+                }
                 let w = compute_content_width(cols, app);
                 app.document = layout::flatten(blocks, w, &app.theme);
                 let max = app.max_scroll();

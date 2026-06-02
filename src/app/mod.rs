@@ -554,25 +554,43 @@ impl App {
             if plain.is_empty() {
                 continue;
             }
-            let plain_lower = plain.to_lowercase();
+            // Lowercase for case-insensitive matching, but keep a map from each
+            // byte of the lowercased haystack back to its byte offset in the
+            // ORIGINAL text. to_lowercase() can change a char's byte length
+            // (e.g. 'İ' -> "i̇"), so a match's offset in the lowercased string is
+            // not a valid offset into the original line — and the renderer
+            // highlights the original text. Mapping back keeps highlights aligned
+            // and guarantees every recorded offset sits on an original char
+            // boundary (which also makes the slicing below panic-free on
+            // multibyte input such as "é", CJK, or emoji).
+            let mut plain_lower = String::with_capacity(plain.len());
+            let mut lower_to_orig = Vec::with_capacity(plain.len() + 1);
+            for (orig_off, ch) in plain.char_indices() {
+                for lc in ch.to_lowercase() {
+                    let mut buf = [0u8; 4];
+                    let encoded = lc.encode_utf8(&mut buf);
+                    for _ in 0..encoded.len() {
+                        lower_to_orig.push(orig_off);
+                    }
+                    plain_lower.push_str(encoded);
+                }
+            }
+            lower_to_orig.push(plain.len()); // sentinel for end offsets
+
             let mut search_start = 0;
             while let Some(pos) = plain_lower[search_start..].find(&query_lower) {
-                let byte_start = search_start + pos;
-                let byte_end = byte_start + query_lower.len();
+                let lo_start = search_start + pos;
+                let lo_end = lo_start + query_lower.len();
                 matches.push(SearchMatch {
                     line_index: line_idx,
-                    byte_start,
-                    byte_end,
+                    byte_start: lower_to_orig[lo_start],
+                    byte_end: lower_to_orig[lo_end],
                 });
-                // Advance past this match to find overlapping/subsequent matches.
-                // Step by the matched start character's full UTF-8 length (not a
-                // single byte) so `search_start` always lands on a char boundary.
-                // A bare `+ 1` slices mid-character and panics on multibyte text
-                // (e.g. searching "é", CJK, or emoji): "byte index N is not a char
-                // boundary". `byte_start` is a char boundary (it is a match start),
-                // so advancing by the first char's length keeps overlap support.
-                search_start = byte_start
-                    + plain_lower[byte_start..]
+                // Advance by one lowercased character so the next slice stays on a
+                // char boundary; stepping by a single byte would split a multibyte
+                // char and panic. Advancing by one char keeps overlapping matches.
+                search_start = lo_start
+                    + plain_lower[lo_start..]
                         .chars()
                         .next()
                         .map_or(1, char::len_utf8);

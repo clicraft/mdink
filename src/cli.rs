@@ -48,7 +48,7 @@ ENVIRONMENT VARIABLES:
 
 CONFIG FILE:
   ~/.config/mdink/config.json
-  {\"style\": \"dracula\", \"no_images\": false, \"ascii_images\": false, \"no_color\": false}
+  {\"style\": \"dracula\", \"no_images\": false, \"ascii_images\": false, \"no_color\": false, \"pdf_font\": \"JetBrains Mono\"}
   CLI flags and env vars take precedence over config values."
 )]
 pub struct Cli {
@@ -89,6 +89,6 @@ pub struct Cli {
     pub pdf_font: Option<String>,
 
     /// Export to PDF and exit (no TUI). Output path defaults to <input>.pdf.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "print")]
     pub pdf: bool,
 }

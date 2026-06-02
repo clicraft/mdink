@@ -18,6 +18,7 @@ use krilla::paint::Fill;
 use krilla::text::TextDirection;
 use krilla::Document;
 use ratatui::style::{Color as RatatuiColor, Modifier};
+use unicode_width::UnicodeWidthStr;
 
 use crate::font_detect::{self, ResolvedFonts};
 use crate::layout::{DocumentLine, EmbeddedImage, PreRenderedDocument};
@@ -47,6 +48,9 @@ const MARGIN_BOTTOM_PT: f32 = 20.0 * MM_TO_PT;
 /// Usable width in PDF points (page minus left and right margins).
 const USABLE_WIDTH_PT: f32 = PAGE_WIDTH_PT - MARGIN_LEFT_PT - MARGIN_RIGHT_PT;
 
+/// Usable height in PDF points (page minus top and bottom margins).
+const USABLE_HEIGHT_PT: f32 = PAGE_HEIGHT_PT - MARGIN_TOP_PT - MARGIN_BOTTOM_PT;
+
 /// Courier's em-width ratio (600/1000), used as fallback when font metrics
 /// cannot be read.
 const COURIER_EM_RATIO: f32 = 0.6;
@@ -58,7 +62,15 @@ fn char_width_pt(ratio: f32) -> f32 {
 
 /// Number of monospace columns that fit within the printable area for a given ratio.
 fn usable_columns_for_ratio(ratio: f32) -> u16 {
-    (USABLE_WIDTH_PT / char_width_pt(ratio)) as u16
+    let mut cw = char_width_pt(ratio);
+    // Guard against a font reporting a zero/garbage advance: a zero or
+    // non-finite char width divides to inf/NaN and saturating-casts to 65535
+    // columns (and a 65535-char rule line). Fall back to Courier's ratio and
+    // clamp to a sane maximum.
+    if !cw.is_finite() || cw <= 0.0 {
+        cw = char_width_pt(COURIER_EM_RATIO);
+    }
+    ((USABLE_WIDTH_PT / cw) as u16).clamp(1, 4096)
 }
 
 /// Number of monospace columns for PDF layout, based on the regular font's width.
@@ -357,7 +369,10 @@ fn render_text_line(
             false,
             TextDirection::Auto,
         );
-        x += text.chars().count() as f32 * cw;
+        // Advance by DISPLAY width, not scalar count, so wide (CJK/emoji) glyphs
+        // advance two columns and combining marks zero — matching the terminal
+        // layout model (which wraps lines by UnicodeWidthStr width).
+        x += text.width() as f32 * cw;
     }
 
     // Reset to black so non-colored lines default to black text.
@@ -366,19 +381,14 @@ fn render_text_line(
     }
 }
 
-/// Embeds an original image into the PDF at the current vertical position.
+/// Loads and scales an original image to fit the usable page area.
 ///
-/// Loads the image from `path`, tries PNG then JPEG format. Scales to fit
-/// within the usable page width (preserving aspect ratio, never upscaling),
-/// and places it at `y_top`.
-///
-/// Returns `Some(height_pt)` — the vertical space consumed — on success,
-/// or `None` if the image cannot be loaded (caller should fall back to text).
-fn embed_image(
-    surface: &mut krilla::surface::Surface,
-    path: &Path,
-    y_top: f32,
-) -> Option<f32> {
+/// Tries PNG then JPEG. Scales (at 300 DPI) to fit within BOTH the usable page
+/// width and height, preserving aspect ratio and never upscaling. Does not draw
+/// — returns the krilla image, its target size, and the vertical space it will
+/// consume so the caller can page-break before placing it. Returns `None` if
+/// the image cannot be loaded/decoded (caller should fall back to text).
+fn scale_image(path: &Path) -> Option<(KrillaImage, Size, f32)> {
     let bytes = std::fs::read(path).ok()?;
     let data: Arc<Vec<u8>> = Arc::new(bytes);
     let image = KrillaImage::from_png(Arc::clone(&data).into(), true)
@@ -390,20 +400,18 @@ fn embed_image(
         return None;
     }
 
-    // Scale to fit usable width at 300dpi, preserving aspect ratio, never upscaling.
+    // Natural size at 300 DPI, then scale to fit within usable width AND height,
+    // preserving aspect ratio and never upscaling (scale capped at 1.0).
     let natural_w_pt = px_w as f32 * 72.0 / 300.0;
-    let target_w_pt = natural_w_pt.min(USABLE_WIDTH_PT);
-    let scale = target_w_pt / natural_w_pt;
-    let target_h_pt = (px_h as f32 * 72.0 / 300.0) * scale;
+    let natural_h_pt = px_h as f32 * 72.0 / 300.0;
+    let scale = (USABLE_WIDTH_PT / natural_w_pt)
+        .min(USABLE_HEIGHT_PT / natural_h_pt)
+        .min(1.0);
+    let target_w_pt = natural_w_pt * scale;
+    let target_h_pt = natural_h_pt * scale;
 
     let size = Size::from_wh(target_w_pt, target_h_pt)?;
-
-    // Position at left margin, current y. push/pop MUST be balanced.
-    surface.push_transform(&Transform::from_translate(MARGIN_LEFT_PT, y_top));
-    surface.draw_image(image, size);
-    surface.pop();
-
-    Some(target_h_pt)
+    Some((image, size, target_h_pt))
 }
 
 /// Exports the pre-rendered document as a PDF file.
@@ -419,8 +427,17 @@ pub fn export_pdf(
     path: &Path,
     fonts: Option<&ResolvedFonts>,
 ) -> Result<(), PdfError> {
-    let font_set = match fonts.and_then(load_fonts) {
-        Some(fs) => fs,
+    let font_set = match fonts {
+        Some(f) => match load_fonts(f) {
+            Some(fs) => fs,
+            None => {
+                eprintln!(
+                    "mdink: warning: could not load PDF font '{}'; using system monospace fallback",
+                    f.regular.display()
+                );
+                load_fallback_fonts()?
+            }
+        },
         None => load_fallback_fonts()?,
     };
 
@@ -462,12 +479,35 @@ pub fn export_pdf(
 
         // Image embedding: check if this line starts an embedded image.
         if let Some(img) = image_starts.get(&line_idx) {
-            if let Some(height_pt) = embed_image(&mut surface, &img.path, y) {
-                y += height_pt;
-                skip_until = line_idx + img.height_lines;
-                continue;
+            match scale_image(&img.path) {
+                Some((image, size, height_pt)) => {
+                    // Page-break before drawing if the image would overflow the
+                    // bottom margin and we are not already at the top of a page.
+                    // (scale_image caps height to the usable page, so at the top
+                    // it always fits.)
+                    if y + height_pt > PAGE_HEIGHT_PT - MARGIN_BOTTOM_PT && y > MARGIN_TOP_PT {
+                        surface.finish();
+                        page.finish();
+                        page = pdf_doc.start_page_with(page_settings.clone());
+                        surface = page.surface();
+                        y = MARGIN_TOP_PT;
+                    }
+                    // push/pop MUST stay balanced — no early return between them.
+                    surface.push_transform(&Transform::from_translate(MARGIN_LEFT_PT, y));
+                    surface.draw_image(image, size);
+                    surface.pop();
+                    y += height_pt;
+                    skip_until = line_idx + img.height_lines;
+                    continue;
+                }
+                None => {
+                    eprintln!(
+                        "mdink: warning: could not embed image '{}' in PDF; rendering as text",
+                        img.path.display()
+                    );
+                    // Fall through to ASCII art / text rendering for this line.
+                }
             }
-            // If embedding fails, fall through to ASCII art text rendering.
         }
 
         match line {

@@ -696,6 +696,22 @@
     }
 
     #[test]
+    fn test_search_offsets_map_to_original_text() {
+        // Regression: match offsets must index the ORIGINAL line text, not the
+        // lowercased copy. 'İ' (U+0130, 2 bytes) lowercases to "i̇" (3 bytes), so
+        // a lowercased offset would point past the correct spot in the original.
+        let mut app = make_searchable_app(&["İx"], 10);
+        app.handle_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::empty()));
+        app.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::empty()));
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()));
+        let m = &app.search.as_ref().unwrap().matches;
+        assert_eq!(m.len(), 1);
+        // "İx": İ occupies original bytes 0..2, so 'x' is at byte 2.
+        assert_eq!(m[0].byte_start, 2, "byte_start must index original text");
+        assert_eq!(m[0].byte_end, 3, "byte_end must index original text");
+    }
+
+    #[test]
     fn test_search_multibyte_query_does_not_panic() {
         // Regression: execute_search advanced the byte cursor by `+ 1` after each
         // match, which lands inside a multibyte character and panics on the next
